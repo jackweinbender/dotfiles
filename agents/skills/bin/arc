@@ -198,7 +198,9 @@ module Arc
       Array(frontmatter.first["worktrees"]).select { |w| w.is_a?(Hash) && w["path"] }
     end
 
-    # Listed worktrees, plus any under .worktrees/<org>/<dir>/ not listed.
+    # Listed worktrees, plus any checkout under .worktrees/<org>/<dir>/ not
+    # listed. Directories without a .git entry (e.g. a failed `git worktree
+    # add`) aren't checkouts and are skipped.
     def worktrees
       seen = {}
       out = listed.map do |rec|
@@ -207,7 +209,7 @@ module Arc
         wt
       end
       if Dir.exist?(worktrees_dir)
-        Dir.glob(File.join(worktrees_dir, "*", "*")).select { |p| File.directory?(p) }.sort.each do |p|
+        Dir.glob(File.join(worktrees_dir, "*", "*")).select { |p| File.exist?(File.join(p, ".git")) }.sort.each do |p|
           out << Worktree.new(p) unless seen[Arc.canon(p)]
         end
       end

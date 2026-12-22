@@ -50,7 +50,8 @@ def past_versions(rel)
     paths.filter_map { |p| IO.popen(["git", "-C", DOTFILES, "show", "#{rev}:#{p}"], err: File::NULL, &:read).then { |o| $?.success? ? o : nil } }
   end.uniq
 end
-PAST = OWNED.to_h { |rel| [rel, past_versions(rel)] }
+# Also match copies whose paths the markdown rewrite below already touched.
+PAST = OWNED.to_h { |rel| v = past_versions(rel); [rel, (v + v.map { |t| t.gsub("Code/workspaces/", "Code/arcs/") }).uniq] }
 
 def paseo(*args)
   out = IO.popen(["paseo", *args, "--json"], err: File::NULL, &:read)
@@ -156,6 +157,15 @@ names.each do |name|
   Dir.glob(File.join(dest, ".worktrees", "*", "*")).select { |d| File.directory?(d) }.each do |wt|
     ok = system("git", "-C", wt, "worktree", "repair", out: File::NULL, err: File::NULL)
     say "  #{ok ? "repaired" : "REPAIR FAILED:"} #{tilde(wt)}"
+    # `worktree repair` skips submodules: their relative core.worktree still
+    # names ../workspaces/ (same depth as ../arcs/, so a substitution suffices).
+    gd = git(wt, "rev-parse", "--absolute-git-dir")
+    Dir.glob(File.join(gd.to_s, "modules", "**", "config")).select { |c| File.file?(c) }.each do |c|
+      w = IO.popen(["git", "config", "-f", c, "core.worktree"], err: File::NULL, &:read).strip
+      next unless w.include?("../workspaces/")
+      system("git", "config", "-f", c, "core.worktree", w.sub("../workspaces/", "../arcs/"))
+      say "  fixed submodule core.worktree in #{tilde(c)}"
+    end if gd
   end
 end
 
