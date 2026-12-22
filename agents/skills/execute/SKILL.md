@@ -165,7 +165,7 @@ Merges into a given target **serialize** (one branch checkout — no racing merg
 
 ## Why it's shaped this way
 
-The full rationale (and the alternatives deliberately rejected) lives in the `plan` skill's [architecture doc](../plan/references/architecture.md) (`~/Code/.claude/skills/plan/references/architecture.md`) — read it before changing this skill's structure. The points that bind `execute` specifically:
+The full rationale (and the alternatives deliberately rejected) lives in the `plan` skill's [architecture doc](../plan/references/architecture.md) (`~/.agents/skills/plan/references/architecture.md`) — read it before changing this skill's structure. The points that bind `execute` specifically:
 
 - **The subagent is a worktree tenant, never `isolation: "worktree"`.** That harness mechanism creates an ephemeral worktree the arc doesn't list (invisible to `arc status`/`complete`) and requires the caller's cwd to be a repo — which it isn't, running from the arc root or `~/Code`. So you create the worktree under the arc and scope the executor by instruction. The reviewer's scope check is what makes by-instruction scoping safe — that's why it's non-negotiable, not a formality.
 - **You review; you never fix.** The moment the reviewer edits code, the clean separation that lets a cheaper executor be trusted (because every change is reviewed against the spec) collapses. Send feedback via REVISE instead.

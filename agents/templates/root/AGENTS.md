@@ -13,7 +13,7 @@ This file provides guidance for humans and AI agents working in `~/Code`.
 The `agents` dotfiles topic (`~/.dotfiles/agents/`) materializes this config via `agents/bootstrap.zsh`, two ways:
 
 - **Compiled (copied):** this file, `CLAUDE.md`, `.claude/settings.json`, `arcs/{AGENTS,CLAUDE}.md` — from `templates/root/`. These are build artifacts — **edit the source and recompile; don't hand-edit the `~/Code` copies.**
-- **Symlinked (live):** `.claude/skills/*` → the topic's `skills/`. Edit a `SKILL.md` and it's live immediately (no recompile); it's still git-tracked there, so still change-controlled.
+- **Symlinked (live):** `~/.claude/skills/*` and `~/.agents/skills/*` → the topic's `skills/` (user level, so sessions anywhere see them). Edit a `SKILL.md` and it's live immediately (no recompile); it's still git-tracked there, so still change-controlled.
 
 Data is never touched: `memory/`, `github.com/`, and live `arcs/<name>/` are yours. The CLIs (`memory`, `arc`) run from `skills/bin/` on `PATH`.
 
@@ -44,7 +44,7 @@ An arc is its *own* context and should be unaware it lives inside an orchestrati
 Consequences, so neither human nor agent "fixes" them later:
 
 - The overlap between this file's conventions and an arc's `AGENTS.md` is **not** redundancy to dedupe. The arc copy is self-contained *on purpose*; the exclude is what stops the parent from bleeding in. Removing the excludes or thinning the arc `AGENTS.md` breaks the isolation.
-- This is `CLAUDE.md`-memory only. **Skills are unaffected** — they discover via their own walk-up to `~/Code/.claude/skills/`, so an arc session still has `plan`, `execute`, `arc`, `memory`, `tdd`, etc.
+- This is `CLAUDE.md`-memory only. **Skills are unaffected** — they're installed at user level (`~/.claude/skills/`), so an arc session still has `plan`, `execute`, `arc`, `memory`, `tdd`, etc.
 - The exclude lives in the arc template (`templates/arc/.claude/settings.json`), so every new arc is hermetic by default. Settings don't inherit, so it must be present in each arc's own `.claude/`.
 
 ## Editing code
@@ -128,11 +128,11 @@ The orchestration CLIs (`memory`, `arc`, `tradeoffs`) are on `PATH` — call the
 
 ## Skills
 
-Skills live at `~/Code/.claude/skills/<name>/SKILL.md`, where Claude Code auto-loads them. Each is a **symlink** to `~/.dotfiles/agents/skills/<name>/` — edit a `SKILL.md` there and it's live immediately (no recompile; still git-tracked in the dotfiles, so still change-controlled). Their backing CLIs live in `agents/skills/bin/` on `PATH`.
+Skills are installed at user level — `~/.claude/skills/<name>/` (Claude Code) and `~/.agents/skills/<name>/` (Codex, OpenCode) — so a session finds them wherever its checkout lives (an arc, a Paseo worktree, anywhere). Each is a **symlink** to `~/.dotfiles/agents/skills/<name>/` — edit a `SKILL.md` there and it's live immediately (no recompile; still git-tracked in the dotfiles, so still change-controlled). Their backing CLIs live in `agents/skills/bin/` on `PATH`.
 
 The skills compose into an **opt-in idea→implementation pipeline** — `brainstorm → vet → brief → plan → execute` — whose two thinking stages (`brainstorm`, `vet`) run here in the main thread and hand off to an arc via `brief`. Reach for them deliberately; work is not auto-routed. See `memory/knowledge/skill-pipeline.md` for the full flow, the optional skip-ahead moves, and the invariants.
 
-**Develop skills directly in `~/.dotfiles/agents/skills/`** — like all `~/.dotfiles` edits (see "Prefer editing in an arc" above), do *not* start an arc or worktree. The `~/Code/.claude/skills/*` symlinks point back to that tree, so in-place edits go live immediately and stay git-tracked there (that's the change-control boundary). Commit skill changes in the `~/.dotfiles` repo as usual. Work-specific skills don't go in `~/.dotfiles` (it's public): they live in a private overlay repo, `~/.dotfiles-*/agents/skills/` (same layout, linked and put on `PATH` the same way), and get committed there.
+**Develop skills directly in `~/.dotfiles/agents/skills/`** — like all `~/.dotfiles` edits (see "Prefer editing in an arc" above), do *not* start an arc or worktree. The user-level symlinks point back to that tree, so in-place edits go live immediately and stay git-tracked there (that's the change-control boundary). Commit skill changes in the `~/.dotfiles` repo as usual. Work-specific skills don't go in `~/.dotfiles` (it's public): they live in a private overlay repo, `~/.dotfiles-*/agents/skills/` (same layout, linked and put on `PATH` the same way), and get committed there.
 
 Skills should broadly be structured following the format at https://pi.dev/docs/latest/skills. Accompanying scripts and CLIs should abide by the skill-composition note in the memory store (`memory/knowledge/claude-skill-composition.md`).
 

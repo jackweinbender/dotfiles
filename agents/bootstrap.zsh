@@ -4,12 +4,14 @@
 #   templates/root/  → COMPILED (copied) into ~/Code: AGENTS.md, CLAUDE.md,
 #                      .claude/settings.json, arcs/ conventions. Build artifacts —
 #                      edit templates/root/ and re-run; don't hand-edit the ~/Code copies.
-#   skills/<name>/   → SYMLINKED live into ~/Code/.claude/skills/<name>/. Edit a SKILL.md
-#                      and it's live immediately (still git-tracked here = change-controlled).
+#   skills/<name>/   → SYMLINKED live into ~/.claude/skills/ and ~/.agents/skills/ (user level,
+#                      so sessions anywhere see them). Edit a SKILL.md and it's live
+#                      immediately (still git-tracked here = change-controlled).
 #                      skills/bin is on PATH (via zsh/lib/path.zsh), not linked here.
 #   overlays         → any ~/.dotfiles-*/agents/skills/ (e.g. a private
 #                      ~/.dotfiles-<name> repo) is linked the same way, after this topic's skills. A name
 #                      already taken is skipped with a warning. Their bin/ is on PATH too.
+#   permissions      → Bash(arc:*), Bash(memory:*) merged into ~/.claude/settings.json.
 #
 #   memory topics    → configures the .gitattributes filter that keeps the memory skill's
 #                      synced topic list out of git, then syncs it.
@@ -51,22 +53,43 @@ _copy "$_ROOT/opencode.json"         "$_CODE/opencode.json"         && success "
 _copy "$_ROOT/arcs/AGENTS.md"  "$_CODE/arcs/AGENTS.md"  && success "compiled ~/Code/arcs/AGENTS.md"
 _copy "$_ROOT/arcs/CLAUDE.md"  "$_CODE/arcs/CLAUDE.md"  && success "compiled ~/Code/arcs/CLAUDE.md"
 
-# 2. skills — SYMLINKED live: skills/<name>/ → ~/Code/.claude/skills/<name>/ (bin excluded; on PATH)
-#    This topic first, then each overlay's agents/skills/ (~/.dotfiles-*, e.g. a private repo).
-rm -rf "$_CODE/.claude/skills"
-mkdir -p "$_CODE/.claude/skills"
-for root in "$_SKILLS" "$HOME"/.dotfiles-*/agents/skills(/N); do
-  for d in "$root"/*(/N); do
-    name=${d:t}
-    [[ "$name" == bin ]] && continue
-    if [[ -e "$_CODE/.claude/skills/$name" ]]; then
-      warn "skipped ${d/#$HOME/~}: ~/Code/.claude/skills/$name already linked"
-      continue
-    fi
-    ln -s "$d" "$_CODE/.claude/skills/$name"
-    success "linked ~/Code/.claude/skills/$name -> ${d/#$HOME/~}"
+# 2. skills — SYMLINKED live at USER level, so every session finds them wherever its
+#    checkout lives (an arc, a Paseo worktree, anywhere): skills/<name>/ → each of
+#      ~/.claude/skills/<name>   Claude Code (OpenCode reads it too)
+#      ~/.agents/skills/<name>   Codex, OpenCode, other AGENTS-style tools
+#    Other tools install their own skills in these folders (e.g. Paseo), so only our
+#    symlinks (into ~/.dotfiles*/agents/skills) are pruned and relinked; a name already
+#    taken by something else is skipped with a warning. This topic first, then overlays.
+rm -rf "$_CODE/.claude/skills"   # the old project-level location; would duplicate in ~/Code sessions
+for target in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+  mkdir -p "$target"
+  for l in "$target"/*(@N); do
+    [[ "$(readlink "$l")" == "$HOME"/.dotfiles*/agents/skills/* ]] && rm "$l"
   done
+  for root in "$_SKILLS" "$HOME"/.dotfiles-*/agents/skills(/N); do
+    for d in "$root"/*(/N); do
+      name=${d:t}
+      [[ "$name" == bin ]] && continue
+      if [[ -e "$target/$name" || -L "$target/$name" ]]; then
+        warn "skipped ${d/#$HOME/~}: ${target/#$HOME/~}/$name already exists"
+        continue
+      fi
+      ln -s "$d" "$target/$name"
+    done
+  done
+  success "linked skills into ${target/#$HOME/~}"
 done
+
+# 2b. user-level permission for the skills' CLIs — merged into ~/.claude/settings.json (which
+#     isn't ours: only missing entries are added; nothing else is touched).
+_settings="$HOME/.claude/settings.json"
+_allow='["Bash(arc:*)","Bash(memory:*)"]'
+[[ -f "$_settings" ]] || print '{}' > "$_settings"
+if _merged=$(jq --argjson add "$_allow" '.permissions.allow = ((.permissions.allow // []) as $a | $a + ($add - $a))' "$_settings"); then
+  print -r -- "$_merged" > "$_settings" && success "allowed arc/memory in ~/.claude/settings.json"
+else
+  warn "couldn't merge permissions into ~/.claude/settings.json (invalid JSON?)"
+fi
 
 # 3. memory topics — the skill's `Topics —` line is synced from private ~/Code/memory/TOPICS.md;
 #    the clean filter (see .gitattributes) commits a placeholder so the real list stays local.

@@ -15,12 +15,12 @@ You are a **senior advisor, not an implementer**. You deeply understand a codeba
 
 `improve` is one of two planners in this framework — the *audit-sourced* one. It surveys a whole codebase and emits many plans. The `plan` skill is the task-sourced planner for work you already know you want. Both write the **same arc interface**, and both hand off to the **same `execute` skill**. This skill owns only the audit pipeline (recon → audit → vet → findings); the plan contract and the execute/review loop are shared and live elsewhere:
 
-- Plan contract / template: the `plan` skill's `references/plan-template.md` (`~/Code/.claude/skills/plan/references/plan-template.md`).
+- Plan contract / template: the `plan` skill's `references/plan-template.md` (`~/.agents/skills/plan/references/plan-template.md`).
 - Execution, review, reconcile, `--issues`: the `execute` skill.
 
 ## The interface (shared with `plan` and `execute`)
 
-**Read the plan contract at `~/Code/.claude/skills/plan/references/plan-template.md` before writing your first plan.** It defines the arc layout, the `## Status` block (the single source of truth for a plan's `State` and `Depends on`), `Target`, the **merge-gate**, and the `## Test plan` TDD seam. `ARC.md`'s `## Plan set` is the derived order/dependency view, and here it also carries the considered-and-rejected findings record.
+**Read the plan contract at `~/.agents/skills/plan/references/plan-template.md` before writing your first plan.** It defines the arc layout, the `## Status` block (the single source of truth for a plan's `State` and `Depends on`), `Target`, the **merge-gate**, and the `## Test plan` TDD seam. `ARC.md`'s `## Plan set` is the derived order/dependency view, and here it also carries the considered-and-rejected findings record.
 
 Resolve the arc as the `arc` skill's *Resolving the arc* section describes: `arc current`, and when that finds none, ask the user whether to reuse an existing arc (an `improve-<repo>` arc for this repo, reconciled rather than duplicated) or start `improve-<repo>`. Create nothing until they choose.
 
@@ -58,7 +58,7 @@ Audit across the categories in [references/audit-playbook.md](references/audit-p
 
 For repos of any real size, fan out with parallel read-only **Explore** subagents — one per category or cluster. If you can't spawn subagents, audit directly in priority order. **Subagents don't inherit this skill's context**, so each subagent prompt must include:
 
-- the absolute path `~/Code/.claude/skills/improve/references/audit-playbook.md` plus the section headings to read — **always including "## Finding format"**,
+- the absolute path `~/.agents/skills/improve/references/audit-playbook.md` plus the section headings to read — **always including "## Finding format"**,
 - the absolute path to the audited repo and the recon facts that scope the search (languages, frameworks, key dirs, what to skip),
 - domain-specific risk hints from recon,
 - decided tradeoffs from intent docs that would otherwise read as findings, and relevant durable notes recalled in Phase 0, so settled things aren't re-surfaced,
@@ -89,7 +89,7 @@ Present **direction findings separately**, after the table — 2–4 grounded op
 
 ### Phase 4 — Write the plans
 
-Write each selected finding as `plans/NNN-slug.md` using the shared template at `~/Code/.claude/skills/plan/references/plan-template.md` — read it before the first plan. Before writing: record `git -C <repo> rev-parse --short HEAD` (every plan stamps it under `Planned at`).
+Write each selected finding as `plans/NNN-slug.md` using the shared template at `~/.agents/skills/plan/references/plan-template.md` — read it before the first plan. Before writing: record `git -C <repo> rev-parse --short HEAD` (every plan stamps it under `Planned at`).
 
 - **Excerpts come from your own reads, never a subagent's report.** Open every cited file yourself first.
 - **Set the test plan's TDD seam honestly** — the template's `## Test plan` section defines the contract.
@@ -111,7 +111,7 @@ Finish by writing `ARC.md`'s `## Plan set` (execution order, dependency graph, c
 
 ## Why it's shaped this way
 
-The full rationale (and the alternatives deliberately rejected) lives in the `plan` skill's [architecture doc](../plan/references/architecture.md) (`~/Code/.claude/skills/plan/references/architecture.md`) — read it before changing this skill's structure. The points that bind `improve` specifically:
+The full rationale (and the alternatives deliberately rejected) lives in the `plan` skill's [architecture doc](../plan/references/architecture.md) (`~/.agents/skills/plan/references/architecture.md`) — read it before changing this skill's structure. The points that bind `improve` specifically:
 
 - **`improve` is one of two planners, not a monolith.** It owns only the audit pipeline; the plan contract and the execute/review loop are shared so a plan from an audit and a plan from a known task run identically. Resist re-absorbing `execute`'s logic here — that fork is intentional.
 - **Read-only on source; the audit is advice.** Implementation happens only through `execute`'s dispatched executor in a worktree. If asked to implement directly, decline and point at `execute` — the value is the plan, and an audit that quietly starts editing is no longer trustworthy.
