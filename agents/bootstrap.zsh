@@ -8,9 +8,6 @@
 #                      so sessions anywhere see them). Edit a SKILL.md and it's live
 #                      immediately (still git-tracked here = change-controlled).
 #                      skills/bin is on PATH (via zsh/lib/path.zsh), not linked here.
-#   overlays         → any ~/.dotfiles-*/agents/skills/ (e.g. a private
-#                      ~/.dotfiles-<name> repo) is linked the same way, after this topic's skills. A name
-#                      already taken is skipped with a warning. Their bin/ is on PATH too.
 #   permissions      → Bash(arc:*), Bash(memory:*) merged into ~/.claude/settings.json.
 #
 #   memory topics    → configures the .gitattributes filter that keeps the memory skill's
@@ -57,25 +54,23 @@ _copy "$_ROOT/arcs/CLAUDE.md"  "$_CODE/arcs/CLAUDE.md"  && success "compiled ~/C
 #    checkout lives (an arc, a Paseo worktree, anywhere): skills/<name>/ → each of
 #      ~/.claude/skills/<name>   Claude Code (OpenCode reads it too)
 #      ~/.agents/skills/<name>   Codex, OpenCode, other AGENTS-style tools
-#    Other tools install their own skills in these folders (e.g. Paseo), so only our
-#    symlinks (into ~/.dotfiles*/agents/skills) are pruned and relinked; a name already
-#    taken by something else is skipped with a warning. This topic first, then overlays.
+#    Other repos and tools install their own skills in these folders, so only our
+#    symlinks (into this topic's skills/) are pruned and relinked; a name already
+#    taken by something else is skipped with a warning.
 rm -rf "$_CODE/.claude/skills"   # the old project-level location; would duplicate in ~/Code sessions
 for target in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
   mkdir -p "$target"
   for l in "$target"/*(@N); do
-    [[ "$(readlink "$l")" == "$HOME"/.dotfiles*/agents/skills/* ]] && rm "$l"
+    [[ "$(readlink "$l")" == "$_SKILLS"/* ]] && rm "$l"
   done
-  for root in "$_SKILLS" "$HOME"/.dotfiles-*/agents/skills(/N); do
-    for d in "$root"/*(/N); do
-      name=${d:t}
-      [[ "$name" == bin ]] && continue
-      if [[ -e "$target/$name" || -L "$target/$name" ]]; then
-        warn "skipped ${d/#$HOME/~}: ${target/#$HOME/~}/$name already exists"
-        continue
-      fi
-      ln -s "$d" "$target/$name"
-    done
+  for d in "$_SKILLS"/*(/N); do
+    name=${d:t}
+    [[ "$name" == bin ]] && continue
+    if [[ -e "$target/$name" || -L "$target/$name" ]]; then
+      warn "skipped ${d/#$HOME/~}: ${target/#$HOME/~}/$name already exists"
+      continue
+    fi
+    ln -s "$d" "$target/$name"
   done
   success "linked skills into ${target/#$HOME/~}"
 done
