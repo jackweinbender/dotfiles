@@ -1,7 +1,7 @@
 ---
 metadata:
-  # The quick description added at create-time.
   description: ""
+worktrees: []
 ---
 # Notes
 
@@ -17,4 +17,4 @@ metadata:
 
 ## Summary
 
-_Filled in when the workspace is completed._
+_Filled in when the arc is completed._

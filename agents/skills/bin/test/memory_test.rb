@@ -62,7 +62,7 @@ class MemoryTest < Minitest::Test
     }.each { |url, want| want ? assert_equal(want, Memory::Repo.parse_url(url), url) : assert_nil(Memory::Repo.parse_url(url), url) }
   end
 
-  def test_workspace_root_detects_every_worktree_repo
+  def test_arc_root_detects_every_worktree_repo
     ws = File.join(ROOT, "ws")
     { "example/app-feat" => "git@github.com:example/app.git",
       "acme/widgets-main" => "https://github.com/acme/widgets.git" }.each do |dir, url|
@@ -72,6 +72,13 @@ class MemoryTest < Minitest::Test
       system("git", "-C", path, "remote", "add", "origin", url, exception: true)
     end
     assert_equal %w[acme/widgets example/app], Memory::Repo.detect(ws)
+  end
+
+  def test_arc_root_detects_repos_listed_in_arc_md
+    arc = File.join(ROOT, "arc")
+    FileUtils.mkdir_p(arc)
+    File.write(File.join(arc, "ARC.md"), "---\nworktrees:\n- path: \"~/elsewhere\"\n  repo: acme/api\n---\n# Notes\n")
+    assert_equal %w[acme/api], Memory::Repo.detect(arc)
   end
 
   # index

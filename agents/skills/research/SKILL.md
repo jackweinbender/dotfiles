@@ -58,9 +58,9 @@ The agent returns the cited answer; **you** decide where it lands, by durability
   --summary …`, fill in the body from the cited findings, keep the citations, and
   commit in `memory/`.
 - **Question-scoped findings** — the comparison you needed for one decision, the
-  option table you will not consult again. These go in the active workspace's
-  `WORKSPACE.md` (archived to `memory/log/` by `workspace complete`), or straight
-  into the conversation when there is no workspace.
+  option table you will not consult again. These go in the active arc's
+  `ARC.md` (archived to `memory/log/` by `arc complete`), or straight
+  into the conversation when there is no arc.
 - **A repo's own convention or API surface** — into that repo's docs where it
   already keeps such notes, if it does.
 

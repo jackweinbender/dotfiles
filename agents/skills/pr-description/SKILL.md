@@ -27,7 +27,7 @@ You cannot write an honest description from the diff alone, and you must not inv
 
 1. `git -C <path> log --reverse <base>..HEAD` — the commit messages carry the reasoning as it developed, including reversals.
 2. `git -C <path> diff <base>...HEAD --stat`, then the diff itself for anything the stat makes look load-bearing.
-3. **The plan, if there is one** — `~/Code/workspaces/*/plans/*.md` for this branch. Its `## Why this matters`, `Out of scope`, and `## Done criteria` map almost directly onto the description's problem statement, scope fence, and verification.
+3. **The plan, if there is one** — `~/Code/arcs/*/plans/*.md` for this branch. Its `## Why this matters`, `Out of scope`, and `## Done criteria` map almost directly onto the description's problem statement, scope fence, and verification.
 4. **Verification output you actually have.** Test counts, suite names, lint/static-analysis results from *this* session's tool results or the executor's report. If you don't have them, either run them or say plainly in the draft that they're unrun — never write a number you didn't see.
 5. **Existing review threads** (`gh pr view <n> --json reviews,comments`) — the best source for "why this and not the obvious alternative", because review is usually where the obvious alternative died.
 

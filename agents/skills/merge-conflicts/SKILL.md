@@ -52,7 +52,7 @@ the weakest evidence available; go to the source that owns the intent:
 - The PR that carried it (`gh pr list --search <sha>`, then the description and
   its review threads — review is usually where the rejected alternative died).
 - The plan, if the change came through this pipeline
-  (`~/Code/workspaces/*/plans/*.md`).
+  (`~/Code/arcs/*/plans/*.md`).
 - The issue or ticket either references.
 
 **Done when** every conflicted region has a one-line statement of what each side

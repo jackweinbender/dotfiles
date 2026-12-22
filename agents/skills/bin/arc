@@ -1,0 +1,923 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "optparse"
+require "fileutils"
+require "date"
+require "pathname"
+require "shellwords"
+require "json"
+require "yaml"
+
+# An arc is one task: a folder under ~/Code/arcs/<name>/ holding ARC.md (notes,
+# status, log, and the list of worktrees the task spans), plans, and briefs.
+# Worktrees can live anywhere — inside the arc's .worktrees/, in Paseo's
+# worktree store, or elsewhere. ARC.md's frontmatter is the record of which
+# worktrees belong to the arc; worktrees under the arc's own .worktrees/ are
+# always included, listed or not.
+module Arc
+
+  ARCS_DIR       = File.expand_path(ENV.fetch("ARC_ARCS_DIR", "~/Code/arcs"))
+  TEMPLATE_DIR   = File.expand_path("../../templates/arc", __dir__)
+  MEMORY_LOG_DIR = File.expand_path(ENV.fetch("ARC_MEMORY_LOG_DIR", "~/Code/memory/log"))
+  # Outside the git-tracked memory store: artifacts can hold user data.
+  ARCHIVE_DIR    = File.expand_path(ENV.fetch("ARC_ARCHIVE_DIR", "~/Code/archive"))
+  IGNORED_LOOSE  = %w[.DS_Store].freeze
+  NAME_PATTERN   = /\A[A-Za-z0-9._-]+\z/
+  STUB_SUMMARY   = "_Filled in when the arc is completed._"
+  REPO_RE        = %r{\A[\w.-]+/[\w.-]+\z}
+
+  class Error < StandardError
+    def kind = "error"
+    def exit_code = 1
+  end
+
+  class UsageError         < Error; def kind = "invalid_argument"; def exit_code = 2; end
+  class NotFoundError      < Error; def kind = "not_found";        def exit_code = 3; end
+  class DuplicateError     < Error; def kind = "duplicate";        end
+  class DirtyWorktreeError < Error; def kind = "dirty_worktree";   end
+  class UnpushedError      < Error; def kind = "unpushed";         end
+  class EmptySummaryError  < Error; def kind = "empty_summary";    end
+  class GitError           < Error; def kind = "git_error";        end
+  class LooseFilesError    < Error; def kind = "loose_files";      end
+
+  module_function
+
+  # ~-abbreviated path for storage and display.
+  def tilde(path)
+    home = Dir.home
+    path == home || path.start_with?("#{home}/") ? path.sub(home, "~") : path
+  end
+
+  # Canonical form for comparing paths (resolves symlinks when the path exists).
+  def canon(path)
+    expanded = File.expand_path(path)
+    File.exist?(expanded) ? File.realpath(expanded) : expanded
+  end
+
+  def git(dir, *args, allow_failure: false)
+    out = IO.popen(["git", "-C", dir, *args], err: File::NULL, &:read).to_s
+    unless $?.success?
+      return nil if allow_failure
+      raise GitError, "git #{args.first} failed (exit #{$?.exitstatus}) in #{dir}"
+    end
+    out.strip
+  rescue Errno::ENOENT
+    raise GitError, "no such directory: #{dir}" unless allow_failure
+    nil
+  end
+
+  # "org/repo" from a checkout's origin remote, or nil.
+  def origin_repo(dir)
+    url = git(dir, "remote", "get-url", "origin", allow_failure: true).to_s
+    path = url.sub(%r{\A[a-z+]+://[^/]+/}, "").sub(/\A[^@\s]+@[^:]+:/, "")
+    path = path.delete_prefix("/").chomp("/").delete_suffix(".git")
+    path.match?(REPO_RE) ? path : nil
+  end
+
+  # The YAML frontmatter of ARC.md. Only `worktrees` is written by the CLI;
+  # everything else in the frontmatter is preserved as data (comments are not).
+  module Frontmatter
+    module_function
+
+    def split(text)
+      m = text.match(/\A---\s*\n(.*?)\n?^---\s*$\n?/m)
+      return [{}, text] unless m
+      data = YAML.safe_load(m[1], permitted_classes: [Date, Time]) || {}
+      raise UsageError, "ARC.md frontmatter is not a mapping" unless data.is_a?(Hash)
+      [data, m.post_match]
+    end
+
+    def join(data, body)
+      "#{data.to_yaml.sub(/\A---\s*\n/, "---\n")}---\n#{body}"
+    end
+  end
+
+  # One git checkout belonging to an arc.
+  class Worktree
+    attr_reader :path, :recorded
+
+    # `recorded` is the frontmatter entry ({"path", "repo", "branch"}), or nil
+    # for a worktree discovered under the arc's .worktrees/ but not listed.
+    def initialize(path, recorded = nil)
+      @path = File.expand_path(path)
+      @recorded = recorded
+    end
+
+    def listed?  = !recorded.nil?
+    def exist?   = File.directory?(path)
+    def display  = Arc.tilde(path)
+    def repo     = recorded&.dig("repo") || (exist? ? Arc.origin_repo(path) : nil)
+
+    # A linked worktree (`git worktree add`), as opposed to a repo's main
+    # checkout. Only linked worktrees are ever removed.
+    def linked?
+      return false unless exist?
+      git_dir = Arc.git(path, "rev-parse", "--absolute-git-dir", allow_failure: true)
+      common  = Arc.git(path, "rev-parse", "--path-format=absolute", "--git-common-dir", allow_failure: true)
+      !git_dir.nil? && !common.nil? && Arc.canon(git_dir) != Arc.canon(common)
+    end
+
+    def branch
+      return recorded&.dig("branch") unless exist?
+      out = Arc.git(path, "rev-parse", "--abbrev-ref", "HEAD", allow_failure: true)
+      out.to_s.empty? ? nil : out
+    end
+
+    # No upstream is a normal state (e.g. the remote branch was deleted after
+    # merge), not an error.
+    def upstream
+      return nil unless exist?
+      out = Arc.git(path, "rev-parse", "--abbrev-ref", "HEAD@{upstream}", allow_failure: true)
+      out.to_s.empty? ? nil : out
+    end
+
+    # [ahead, behind] vs. upstream, or [0, 0] without one.
+    def ahead_behind
+      ref = upstream
+      return [0, 0] unless ref
+      out = Arc.git(path, "rev-list", "--left-right", "--count", "HEAD...#{ref}").to_s
+      a, b = out.split(/\s+/).map(&:to_i)
+      [a || 0, b || 0]
+    end
+
+    # Commits on HEAD that no remote ref contains. A squash-merged branch whose
+    # remote was deleted also counts — which is why this is confirmable
+    # (--allow-unpushed), not a hard stop.
+    def unpushed
+      return 0 unless exist?
+      Arc.git(path, "rev-list", "--count", "HEAD", "--not", "--remotes", allow_failure: true).to_i
+    end
+
+    def dirty?
+      return false unless exist?
+      !Arc.git(path, "status", "--porcelain", "--ignore-submodules=none").empty?
+    rescue GitError => e
+      raise DirtyWorktreeError, "git status failed for #{display}: #{e.message}"
+    end
+
+    def last_commit
+      return nil unless exist?
+      out = Arc.git(path, "log", "-1", "--pretty=format:%h %s", allow_failure: true)
+      out.to_s.empty? ? nil : out
+    end
+  end
+
+  class Entry
+    attr_reader :name
+
+    def initialize(name)
+      raise UsageError, "Invalid arc name: #{name.inspect}" unless name.is_a?(String) && name.match?(NAME_PATTERN)
+      @name = name
+    end
+
+    def path          = File.join(ARCS_DIR, name)
+    def arc_md_path   = File.join(path, "ARC.md")
+    def worktrees_dir = File.join(path, ".worktrees")
+    def exist?        = File.exist?(path)
+
+    def require!
+      raise NotFoundError, "Arc '#{name}' not found at #{path}" unless exist?
+      self
+    end
+
+    # Top-level entries the template didn't create (directories count as one
+    # entry), e.g. ["queries", "research"].
+    def loose_entries
+      return [] unless exist?
+      template = Dir.exist?(TEMPLATE_DIR) ? Dir.children(TEMPLATE_DIR) : []
+      (Dir.children(path) - template - IGNORED_LOOSE - [".worktrees"]).sort
+    end
+
+    def frontmatter
+      return [{}, ""] unless File.exist?(arc_md_path)
+      Frontmatter.split(File.read(arc_md_path))
+    end
+
+    def listed
+      Array(frontmatter.first["worktrees"]).select { |w| w.is_a?(Hash) && w["path"] }
+    end
+
+    # Listed worktrees, plus any under .worktrees/<org>/<dir>/ not listed.
+    def worktrees
+      seen = {}
+      out = listed.map do |rec|
+        wt = Worktree.new(rec["path"], rec)
+        seen[Arc.canon(wt.path)] = true
+        wt
+      end
+      if Dir.exist?(worktrees_dir)
+        Dir.glob(File.join(worktrees_dir, "*", "*")).select { |p| File.directory?(p) }.sort.each do |p|
+          out << Worktree.new(p) unless seen[Arc.canon(p)]
+        end
+      end
+      out
+    end
+
+    def includes?(dir)
+      key = Arc.canon(dir)
+      worktrees.any? { |wt| Arc.canon(wt.path) == key }
+    end
+
+    # Idempotent: re-attaching refreshes the recorded repo and branch.
+    def attach(dir)
+      top = Arc.git(dir, "rev-parse", "--show-toplevel", allow_failure: true)
+      raise UsageError, "Not inside a git checkout: #{dir}" if top.nil? || top.empty?
+      owner = Entry.all.find { |e| e.name != name && e.listed.any? { |w| Arc.canon(w["path"]) == Arc.canon(top) } }
+      raise DuplicateError, "#{Arc.tilde(top)} already belongs to arc '#{owner.name}'" if owner
+      rec = { "path" => Arc.tilde(top), "repo" => Arc.origin_repo(top),
+              "branch" => Arc.git(top, "rev-parse", "--abbrev-ref", "HEAD", allow_failure: true) }.compact
+      write_listed(listed.reject { |w| Arc.canon(w["path"]) == Arc.canon(top) } + [rec])
+      rec
+    end
+
+    # Returns the removed record, or nil if `dir` wasn't listed.
+    def detach(dir)
+      key = Arc.canon(dir)
+      gone, kept = listed.partition { |w| Arc.canon(w["path"]) == key }
+      write_listed(kept) unless gone.empty?
+      gone.first
+    end
+
+    # :missing | :empty | :stub | :populated
+    def arc_md_state
+      return :missing unless File.exist?(arc_md_path)
+      body = summary_body
+      return :empty if body.nil? || body.empty?
+      return :stub  if body == STUB_SUMMARY
+      :populated
+    end
+
+    # The content of the `## Summary` section, stripped.
+    def summary_body
+      return nil unless File.exist?(arc_md_path)
+      lines = File.readlines(arc_md_path)
+      start_idx = lines.index { |l| l.match?(/\A##\s+Summary\s*$/i) }
+      return nil unless start_idx
+      lines.drop(start_idx + 1).take_while { |l| !l.match?(/\A##\s+/) }.join.strip
+    end
+
+    private
+
+    def write_listed(records)
+      raise NotFoundError, "Arc has no ARC.md at #{arc_md_path}" unless File.exist?(arc_md_path)
+      data, body = frontmatter
+      data["worktrees"] = records
+      File.write(arc_md_path, Frontmatter.join(data, body))
+    end
+
+    class << self
+      def create(name)
+        raise NotFoundError, "Template not found at #{TEMPLATE_DIR}" unless Dir.exist?(TEMPLATE_DIR)
+        entry = new(name)
+        raise DuplicateError, "Arc '#{name}' already exists at #{entry.path}" if entry.exist?
+        FileUtils.mkdir_p(ARCS_DIR)
+        FileUtils.cp_r(TEMPLATE_DIR, entry.path)
+        entry
+      end
+
+      def all
+        return [] unless Dir.exist?(ARCS_DIR)
+        Dir.children(ARCS_DIR)
+          .select { |n| n.match?(NAME_PATTERN) && !n.start_with?(".") && File.directory?(File.join(ARCS_DIR, n)) }
+          .sort
+          .map { |n| new(n) }
+      end
+
+      # The arc `dir` belongs to: the arc folder containing it, else the arc
+      # listing the git checkout containing it. Returns [entry, worktree_path].
+      def current(dir = Dir.pwd)
+        here = Arc.canon(dir)
+        root = Arc.canon(ARCS_DIR)
+        if here.start_with?("#{root}/")
+          name = here.delete_prefix("#{root}/").split("/").first
+          entry = new(name)
+          if entry.exist?
+            top = Arc.git(here, "rev-parse", "--show-toplevel", allow_failure: true)
+            return [entry, top && entry.includes?(top) ? top : nil]
+          end
+        end
+        top = Arc.git(here, "rev-parse", "--show-toplevel", allow_failure: true)
+        return nil if top.nil? || top.empty?
+        owner = all.find { |e| e.includes?(top) }
+        owner && [owner, top]
+      end
+    end
+  end
+
+  # Which tool to launch, and how to seed it with an initial prompt. The editor
+  # is always explicit (`--editor`): nothing is inferred from the calling
+  # session, so a seeded handoff lands where you said it should, on any box.
+  #   - a shell command (`claude`, `opencode`, `vim`) — launched in a tmux window
+  #   - `paseo` — launched as an agent through the Paseo daemon (module Paseo)
+  module Editor
+    module_function
+
+    def resolve(explicit)
+      value = explicit.to_s.strip
+      raise UsageError, "--editor is required (e.g. claude, opencode, paseo)" if value.empty?
+      value
+    end
+
+    def paseo?(editor)
+      File.basename(editor.to_s.split(/\s/).first.to_s) == "paseo"
+    end
+
+    # claude takes a bare positional seed, opencode a --prompt flag; unknown
+    # tools get the positional form.
+    def command(editor, prompt = nil)
+      return editor if prompt.nil? || prompt.empty?
+      seed = Shellwords.escape(prompt)
+      base = File.basename(editor.to_s.split(/\s/).first.to_s)
+      base == "opencode" ? "#{editor} --prompt #{seed}" : "#{editor} #{seed}"
+    end
+
+    # Every session an arc launches learns which arc it serves from its first
+    # prompt — sessions in worktrees outside the arc folder have no other way
+    # to know.
+    def seed(entry, prompt)
+      pointer = "You're working in arc `#{entry.name}`; its notes, status, and plans are in #{Arc.tilde(entry.arc_md_path)}."
+      prompt.to_s.empty? ? nil : "#{pointer} #{prompt}"
+    end
+  end
+
+  module Tmux
+    module_function
+
+    def window_exists?(name)
+      out = IO.popen(["tmux", "list-windows", "-F", '#{window_name}'], err: File::NULL, &:read).to_s
+      return false unless $?.success?
+      out.split("\n").include?(name)
+    end
+
+    # An existing window is just selected (its session is live and can't be
+    # re-seeded). A fresh one gets the editor on top and a shell below.
+    def open(name, cwd, editor, prompt = nil)
+      if window_exists?(name)
+        system("tmux", "select-window", "-t", name)
+      else
+        ok = system("tmux", "new-window", "-n", name, "-c", cwd, Editor.command(editor, prompt))
+        return ok unless ok
+        system("tmux", "split-window", "-v", "-l", "30%", "-t", name, "-c", cwd)
+        system("tmux", "select-pane", "-t", name, "-U")
+      end
+    end
+
+    def kill(name)
+      system("tmux", "kill-window", "-t", name, out: File::NULL, err: File::NULL)
+    end
+  end
+
+  # The Paseo daemon as an optional session surface. A Paseo workspace is one
+  # directory (an arc folder, or one worktree); `open` launches one agent there
+  # from a named agent profile in ~/.paseo/config.json. Everything goes through
+  # the `paseo` CLI — nothing here touches Paseo's registry files. When Paseo
+  # is absent, every archive is a no-op returning false.
+  module Paseo
+    module_function
+
+    CONFIG_PATH = File.expand_path(ENV.fetch("ARC_PASEO_CONFIG", "~/.paseo/config.json"))
+    BIN         = ENV.fetch("ARC_PASEO_BIN", "paseo")
+    PROFILE     = "Architect"
+    STUB_PROMPT = "Read it and wait for instructions."
+
+    def cli(*args)
+      out = IO.popen([BIN, *args, "--json"], err: File::NULL, &:read).to_s
+      raise Error, "paseo #{args.first} failed (exit #{$?.exitstatus})" unless $?.success?
+      JSON.parse(out)
+    rescue Errno::ENOENT
+      raise Error, "paseo CLI not found on PATH"
+    rescue JSON::ParserError
+      raise Error, "paseo #{args.first} returned non-JSON output"
+    end
+
+    def find_workspace(cwd)
+      key = Arc.canon(cwd)
+      cli("workspace", "ls").find { |w| Arc.canon(w["cwd"].to_s) == key }
+    end
+
+    def ensure_workspace(name, cwd)
+      find_workspace(cwd) ||
+        cli("workspace", "create", "--isolation", "local", "--path", cwd, "--title", name)
+    end
+
+    # List globally and filter by path ourselves: `paseo ls` scoped to a
+    # directory with no agents falls back to listing every agent, and its cwd
+    # field is tilde-abbreviated.
+    def live_agent?(cwd)
+      key = Arc.canon(cwd)
+      cli("ls", "--global").any? { |a| a["status"] != "closed" && Arc.canon(a["cwd"].to_s) == key }
+    end
+
+    def profile(name = PROFILE)
+      config = JSON.parse(File.read(CONFIG_PATH))
+      found = Array(config.dig("daemon", "agentProfiles")).find { |p| p["name"] == name }
+      raise Error, "agent profile #{name.inspect} not found in #{CONFIG_PATH}" unless found
+      found
+    rescue Errno::ENOENT
+      raise Error, "Paseo config not found at #{CONFIG_PATH}"
+    end
+
+    # Materialize a profile into `paseo run` flags (the CLI has no --profile).
+    def run_flags(profile)
+      flags = ["--provider", [profile["provider"], profile["model"]].compact.join("/")]
+      flags += ["--mode", profile["modeId"]] if profile["modeId"]
+      flags += ["--thinking", profile["thinkingOptionId"]] if profile["thinkingOptionId"]
+      flags
+    end
+
+    # :existing when the directory already has a live agent (mirrors tmux's
+    # select-if-exists), else :launched.
+    def open(title, cwd, prompt)
+      ws = ensure_workspace(title, cwd)
+      return :existing if live_agent?(cwd)
+      cli("run", "--background", "--workspace", ws["workspaceId"], "--title", title,
+          *run_flags(profile), prompt)
+      :launched
+    end
+
+    # Archive the Paseo workspace on `cwd`, if any. For a Paseo-created
+    # worktree this also removes the worktree. True if one was archived.
+    def archive_workspace(cwd, force: false)
+      ws = find_workspace(cwd)
+      return false unless ws
+      cli("workspace", "archive", ws["workspaceId"], *(force ? ["--force"] : []))
+      true
+    rescue Error
+      false
+    end
+
+    # For the arc folder: registering it made Paseo create a project rooted on
+    # it, which archiving the workspace leaves behind, so delete that project
+    # too (a project rooted elsewhere, e.g. ~/Code, is left alone).
+    def archive_arc(cwd)
+      archived = archive_workspace(cwd)
+      key = Arc.canon(cwd)
+      project = cli("project", "ls").find { |p| Arc.canon(p["path"].to_s) == key }
+      cli("project", "delete", project["projectId"]) if project
+      archived
+    rescue Error
+      archived || false
+    end
+  end
+
+  # Removes an arc's worktrees: through Paseo when Paseo manages the directory,
+  # else `git worktree remove`. A repo's main checkout is never removed — it is
+  # only dropped from the arc.
+  module Cleanup
+    module_function
+
+    # Returns :removed, :paseo, :kept_main, or :missing.
+    def remove(wt, force:)
+      return :missing unless wt.exist?
+      return :kept_main unless wt.linked?
+      via_paseo = Paseo.archive_workspace(wt.path, force: force)
+      return :paseo if via_paseo && !wt.exist?
+      # --force because plain removal refuses any worktree with initialized
+      # submodules, even a clean one. Callers have already refused or
+      # accepted dirty worktrees.
+      ok = system("git", "-C", wt.path, "worktree", "remove", "--force", wt.path, out: File::NULL, err: File::NULL)
+      raise Error, "git worktree remove failed for #{wt.display}" unless ok
+      via_paseo ? :paseo : :removed
+    end
+  end
+
+  class Destroyer
+    attr_reader :entry
+
+    def initialize(entry)
+      @entry = entry
+    end
+
+    def plan
+      entry.require!
+      {
+        worktrees: entry.worktrees.map { |wt| { path: wt.display, branch: wt.branch, dirty: wt.dirty?, main: wt.exist? && !wt.linked? } },
+        arc_path: entry.path,
+        tmux_window: entry.name,
+      }
+    end
+
+    def run
+      entry.require!
+      results = entry.worktrees.map { |wt| { path: wt.display, branch: wt.branch, outcome: Cleanup.remove(wt, force: true) } }
+      paseo_archived = Paseo.archive_arc(entry.path)
+      FileUtils.rm_rf(entry.path)
+      Tmux.kill(entry.name)
+      { worktrees: results, paseo_archived: paseo_archived }
+    end
+  end
+
+  class Completer
+    attr_reader :entry, :date, :log_dest, :archive_dest, :keep, :discard_loose, :allow_unpushed
+
+    def initialize(entry, date: Date.today, keep: [], discard_loose: false, allow_unpushed: false)
+      @entry = entry
+      @date  = date
+      @log_dest = File.join(MEMORY_LOG_DIR, "#{date.iso8601}-#{entry.name}.md")
+      @archive_dest = File.join(ARCHIVE_DIR, "#{date.iso8601}-#{entry.name}")
+      @keep = keep.map { |k| Pathname.new(k).cleanpath.to_s }
+      @discard_loose = discard_loose
+      @allow_unpushed = allow_unpushed
+    end
+
+    # Never raises for dirty/unpushed worktrees, so a dry run can show them.
+    def plan
+      preflight(check_worktrees: false)
+      {
+        worktrees: snapshot_worktrees,
+        log_dest: log_dest,
+        keep: keep,
+        archive_dest: keep.empty? ? nil : archive_dest,
+        discard: unkept_loose,
+        arc_path: entry.path,
+        tmux_window: entry.name,
+      }
+    end
+
+    def run
+      preflight
+      results = entry.worktrees.map do |wt|
+        { path: wt.display, branch: wt.branch, upstream: wt.upstream, outcome: Cleanup.remove(wt, force: false) }
+      end
+      archive_kept
+      move_arc_md
+      paseo_archived = Paseo.archive_arc(entry.path)
+      FileUtils.rm_rf(entry.path)
+      Tmux.kill(entry.name)
+      { log_dest: log_dest, worktrees: results, paseo_archived: paseo_archived,
+        archive_dest: keep.empty? ? nil : archive_dest, kept: keep }
+    end
+
+    private
+
+    def unkept_loose = entry.loose_entries - keep
+
+    def snapshot_worktrees
+      entry.worktrees.map do |wt|
+        { path: wt.display, branch: wt.branch, upstream: wt.upstream, exist: wt.exist?,
+          main: wt.exist? && !wt.linked?, dirty: wt.dirty?, unpushed: wt.unpushed }
+      end
+    end
+
+    def preflight(check_worktrees: true)
+      entry.require!
+
+      case entry.arc_md_state
+      when :missing
+        raise UsageError, "Arc has no ARC.md at #{entry.arc_md_path}"
+      when :empty, :stub
+        raise EmptySummaryError, "ARC.md `## Summary` is #{entry.arc_md_state}; fill it in before completing"
+      end
+
+      raise DuplicateError, "Log already exists at #{log_dest}" if File.exist?(log_dest)
+
+      keep.each do |k|
+        if k.start_with?("/", "..") || k == "." || !File.exist?(File.join(entry.path, k))
+          raise UsageError, "--keep path not found inside the arc: #{k}"
+        end
+        if k == "ARC.md" || k == ".worktrees" || k.start_with?(".worktrees/")
+          raise UsageError, "--keep can't archive #{k}"
+        end
+      end
+      raise DuplicateError, "Archive already exists at #{archive_dest}" if keep.any? && File.exist?(archive_dest)
+      if unkept_loose.any? && !discard_loose
+        raise LooseFilesError, "Loose files would be deleted: #{unkept_loose.join(", ")}. " \
+          "Archive them with --keep <path> or pass --discard-loose"
+      end
+
+      return unless check_worktrees
+      removable = entry.worktrees.select { |wt| wt.exist? && wt.linked? }
+      dirty = removable.select(&:dirty?)
+      unless dirty.empty?
+        raise DirtyWorktreeError, "Uncommitted changes in worktree(s): #{dirty.map(&:display).join(", ")}"
+      end
+      unpushed = removable.select { |wt| wt.unpushed.positive? }
+      return if unpushed.empty? || allow_unpushed
+      raise UnpushedError, "Commits on no remote in worktree(s): " \
+        "#{unpushed.map { |wt| "#{wt.display} (#{wt.unpushed})" }.join(", ")}. " \
+        "Confirm they are merged or disposable, then pass --allow-unpushed"
+    end
+
+    def archive_kept
+      keep.each do |k|
+        dest = File.join(archive_dest, k)
+        FileUtils.mkdir_p(File.dirname(dest))
+        FileUtils.mv(File.join(entry.path, k), dest)
+      end
+    end
+
+    def move_arc_md
+      FileUtils.mkdir_p(MEMORY_LOG_DIR)
+      FileUtils.mv(entry.arc_md_path, log_dest)
+      return if keep.empty?
+      File.open(log_dest, "a") do |f|
+        f.puts "", "## Artifacts", "", "Archived to `#{archive_dest}` (not git-tracked):"
+        keep.each { |k| f.puts "- `#{k}`" }
+      end
+    end
+  end
+end
+
+
+class Application
+  OUTCOMES = {
+    removed: "removed", paseo: "archived via Paseo", kept_main: "main checkout; left in place",
+    missing: "already gone",
+  }.freeze
+
+  def create(name:, open: false, editor: nil, prompt: nil)
+    entry = Arc::Entry.create(name)
+    puts "Created arc: #{entry.path}"
+    open(name: name, editor: editor, prompt: prompt) if open
+  end
+
+  # Opens a session in the arc folder, or in one of its worktrees.
+  def open(name:, editor:, prompt: nil, worktree: nil)
+    entry = Arc::Entry.new(name).require!
+    resolved = Arc::Editor.resolve(editor)
+    cwd, title = entry.path, name
+    if worktree
+      raise Arc::UsageError, "#{worktree} is not one of arc '#{name}''s worktrees" unless entry.includes?(worktree)
+      cwd = Arc.canon(worktree)
+      title = "#{name}-#{File.basename(cwd)}"
+    end
+    if Arc::Editor.paseo?(resolved)
+      # A Paseo agent needs an initial prompt even when none was given.
+      seed = Arc::Editor.seed(entry, prompt.to_s.empty? ? Arc::Paseo::STUB_PROMPT : prompt)
+      case Arc::Paseo.open(title, cwd, seed)
+      when :existing then puts "Paseo workspace at #{Arc.tilde(cwd)} already has a live agent; nothing launched"
+      when :launched then puts "Launched Paseo agent '#{title}' in #{Arc.tilde(cwd)}"
+      end
+    else
+      ok = Arc::Tmux.open(title, cwd, resolved, Arc::Editor.seed(entry, prompt))
+      raise Arc::Error, "tmux command failed (is tmux running?)" unless ok
+    end
+  end
+
+  def current(dir: Dir.pwd)
+    found = Arc::Entry.current(dir)
+    raise Arc::NotFoundError, "Not in an arc: #{Arc.tilde(Arc.canon(dir))}" unless found
+    entry, worktree = found
+    data = { name: entry.name, path: entry.path, arc_md: entry.arc_md_path, worktree: worktree }
+    if $stdout.tty?
+      puts entry.name
+      puts "  ARC.md:    #{Arc.tilde(entry.arc_md_path)}"
+      puts "  Worktree:  #{worktree ? Arc.tilde(worktree) : "—"}"
+    else
+      puts JSON.generate(data)
+    end
+  end
+
+  def attach(name:, path: Dir.pwd)
+    rec = Arc::Entry.new(name).require!.attach(path)
+    puts "Attached #{rec["path"]} (#{[rec["repo"], rec["branch"]].compact.join(" @ ")}) to arc '#{name}'"
+  end
+
+  def detach(name:, path: Dir.pwd)
+    rec = Arc::Entry.new(name).require!.detach(path)
+    raise Arc::NotFoundError, "#{Arc.tilde(Arc.canon(path))} is not listed in arc '#{name}'" unless rec
+    puts "Detached #{rec["path"]} from arc '#{name}'"
+  end
+
+  def status(name:)
+    entry = Arc::Entry.new(name).require!
+    puts "Arc: #{entry.name}"
+    puts "  Path:          #{entry.path}"
+    puts "  ARC.md:        #{entry.arc_md_state}"
+    puts "  Loose files:   #{entry.loose_entries.empty? ? "(none)" : entry.loose_entries.join(", ")}"
+    puts "  Worktrees:"
+    wts = entry.worktrees
+    return puts("    (none)") if wts.empty?
+    wts.each do |wt|
+      puts "    #{wt.display}"
+      puts "      repo:      #{wt.repo || "—"}"
+      puts "      branch:    #{wt.branch || "—"}"
+      unless wt.exist?
+        puts "      state:     missing (listed in ARC.md, not on disk)"
+        next
+      end
+      ahead, behind = wt.ahead_behind
+      flags = []
+      flags << "unlisted" unless wt.listed?
+      flags << "main checkout" unless wt.linked?
+      flags << "dirty" if wt.dirty?
+      flags << "+#{ahead}/-#{behind}" if (ahead + behind).positive?
+      flags << "no upstream" if wt.upstream.nil?
+      flags << "#{wt.unpushed} on no remote" if wt.unpushed.positive?
+      puts "      upstream:  #{wt.upstream || "—"}"
+      puts "      state:     #{flags.empty? ? "clean" : flags.join(", ")}"
+      puts "      last:      #{wt.last_commit || "—"}"
+    end
+  end
+
+  def list
+    entries = Arc::Entry.all
+    return puts("No arcs.") if entries.empty?
+    rows = entries.map do |e|
+      wts = e.worktrees
+      dirty = wts.count(&:dirty?)
+      ready =
+        if e.arc_md_state != :populated then "no (doc #{e.arc_md_state})"
+        elsif dirty.positive?           then "no (#{dirty} dirty)"
+        elsif e.loose_entries.any?      then "no (#{e.loose_entries.size} loose; review first)"
+        else "yes"
+        end
+      [e.name, wts.size.to_s, e.arc_md_state.to_s, ready]
+    end
+    headers = ["NAME", "WORKTREES", "ARC.md", "READY"]
+    widths = headers.each_with_index.map { |h, i| [h, *rows.map { |r| r[i] }].map(&:length).max }
+    fmt = widths.map { |w| "%-#{w}s" }.join("  ")
+    puts(fmt % headers)
+    rows.each { |r| puts(fmt % r) }
+  end
+
+  def destroy(name:, dry_run: false)
+    destroyer = Arc::Destroyer.new(Arc::Entry.new(name))
+    if dry_run
+      plan = destroyer.plan
+      puts "Dry-run destroy for arc '#{name}':"
+      puts "  Worktrees:"
+      puts "    (none)" if plan[:worktrees].empty?
+      plan[:worktrees].each do |wt|
+        note = wt[:main] ? " [main checkout: left in place]" : (wt[:dirty] ? " [DIRTY: uncommitted changes will be discarded]" : "")
+        puts "    #{wt[:path]}  (branch: #{wt[:branch] || "—"})#{note}"
+      end
+      puts "  Will rm -rf:       #{plan[:arc_path]}"
+      puts "  Will close tmux:   #{plan[:tmux_window]} (if exists)"
+      puts "  Will archive Paseo workspaces on the arc folder and its worktrees (if registered)"
+      return
+    end
+    result = destroyer.run
+    puts "Destroyed arc '#{name}'"
+    puts "  Archived the arc's Paseo workspace" if result[:paseo_archived]
+    report_worktrees(result[:worktrees], "Worktrees (branches preserved; uncommitted changes discarded):")
+  end
+
+  def complete(name:, dry_run: false, keep: [], discard_loose: false, allow_unpushed: false)
+    completer = Arc::Completer.new(Arc::Entry.new(name), keep: keep, discard_loose: discard_loose, allow_unpushed: allow_unpushed)
+    if dry_run
+      plan = completer.plan
+      puts "Dry-run for arc '#{name}':"
+      puts "  Worktrees:"
+      puts "    (none)" if plan[:worktrees].empty?
+      plan[:worktrees].each do |wt|
+        warn_s = []
+        warn_s << "missing" unless wt[:exist]
+        warn_s << "main checkout: left in place" if wt[:main]
+        warn_s << "DIRTY: complete will refuse" if wt[:dirty]
+        warn_s << "#{wt[:unpushed]} commit(s) on no remote: needs --allow-unpushed" if wt[:unpushed].positive?
+        puts "    #{wt[:path]}  (branch: #{wt[:branch] || "—"}, upstream: #{wt[:upstream] || "—"})" \
+             "#{warn_s.empty? ? "" : " [#{warn_s.join("; ")}]"}"
+      end
+      puts "  Archive destination: #{plan[:log_dest]}"
+      plan[:keep].each { |k| puts "  Will archive:      #{k} -> #{File.join(plan[:archive_dest], k)}" }
+      plan[:discard].each { |d| puts "  Will delete loose: #{d}" }
+      puts "  Will rm -rf:       #{plan[:arc_path]}"
+      puts "  Will close tmux:   #{plan[:tmux_window]} (if exists)"
+      puts "  Will archive Paseo workspaces on the arc folder and its worktrees (if registered)"
+      return
+    end
+    result = completer.run
+    puts "Completed arc '#{name}'"
+    puts "  Archived: #{result[:log_dest]}"
+    puts "  Artifacts: #{result[:kept].join(", ")} -> #{result[:archive_dest]}" if result[:archive_dest]
+    puts "  Archived the arc's Paseo workspace" if result[:paseo_archived]
+    report_worktrees(result[:worktrees], "Worktrees (branches preserved):")
+  end
+
+  private
+
+  def report_worktrees(rows, heading)
+    return if rows.empty?
+    puts "  #{heading}"
+    rows.each { |r| puts "    #{r[:path]}: #{r[:branch] || "—"} — #{OUTCOMES.fetch(r[:outcome])}" }
+  end
+end
+
+
+return unless __FILE__ == $PROGRAM_NAME
+
+parser = OptionParser.new do |opts|
+  opts.banner = <<~BANNER
+    Usage: arc <command> [args]
+
+    Commands:
+      create   --name <name>              Create a new arc from the template
+        (alias: new) [--open --editor <e>]  (--open requires --editor)
+      open     --name <name> --editor <e> Open a session in the arc folder (or --worktree <path>):
+               [--worktree <path>]        a tmux window running <e>, or a Paseo agent when <e> is `paseo`
+      current  [--path <dir>]             Print the arc <dir> (default: cwd) belongs to; exit 3 if none
+      attach   --name <name> [--path <dir>]  Record the git checkout at <dir> (default: cwd) in ARC.md
+      detach   --name <name> [--path <dir>]  Drop a checkout from ARC.md (touches nothing on disk)
+      status   --name <name>              Show worktree and ARC.md state
+      list                                List arcs with summary state
+      complete --name <name> [--dry-run]  Archive a finished arc and remove its worktrees
+               [--keep <path>]... [--discard-loose] [--allow-unpushed]
+      destroy  --name <name> [--dry-run]  Force-remove an arc (skip doc/memory flow)
+
+  BANNER
+  opts.on("-h", "--help", "Show this help") { puts opts; exit 0 }
+end
+parser.order!(ARGV)
+
+if ARGV.empty?
+  puts parser
+  exit 0
+end
+
+cmd = ARGV.shift
+app = Application.new
+
+def require_name!(opts, cmd)
+  raise Arc::UsageError, "#{cmd} requires --name" if opts[:name].to_s.empty?
+end
+
+begin
+  case cmd
+  when "create", "new"
+    opts = { name: nil, open: false, editor: nil, prompt: nil }
+    OptionParser.new do |o|
+      o.banner = "Usage: arc #{cmd} --name <name> [--open --editor <cmd|paseo> [--prompt <text>]]"
+      o.on("--name=NAME", "Arc name") { |v| opts[:name] = v }
+      o.on("--open", "Open the arc after creating (requires --editor)") { opts[:open] = true }
+      o.on("--editor=CMD", "Tool to launch: a command for a tmux window (claude, opencode, vim) or `paseo`") { |v| opts[:editor] = v }
+      o.on("--prompt=TEXT", "Initial input to seed the tool with (fresh session only)") { |v| opts[:prompt] = v }
+    end.parse!(ARGV)
+    require_name!(opts, cmd)
+    raise Arc::UsageError, "--open requires --editor (e.g. claude, opencode, paseo)" if opts[:open] && opts[:editor].to_s.strip.empty?
+    app.create(**opts)
+  when "open"
+    opts = { name: nil, editor: nil, prompt: nil, worktree: nil }
+    OptionParser.new do |o|
+      o.banner = "Usage: arc open --name <name> --editor <cmd|paseo> [--worktree <path>] [--prompt <text>]"
+      o.on("--name=NAME", "Arc name") { |v| opts[:name] = v }
+      o.on("--editor=CMD", "Tool to launch: a command for a tmux window (claude, opencode, vim) or `paseo`") { |v| opts[:editor] = v }
+      o.on("--worktree=PATH", "Open in one of the arc's worktrees instead of the arc folder") { |v| opts[:worktree] = v }
+      o.on("--prompt=TEXT", "Initial input to seed the tool with (fresh session only)") { |v| opts[:prompt] = v }
+    end.parse!(ARGV)
+    require_name!(opts, cmd)
+    app.open(**opts)
+  when "current"
+    opts = { dir: Dir.pwd }
+    OptionParser.new do |o|
+      o.banner = "Usage: arc current [--path <dir>]   (JSON when piped; exit 3 when not in an arc)"
+      o.on("--path=DIR", "Directory to resolve (default: cwd)") { |v| opts[:dir] = v }
+    end.parse!(ARGV)
+    app.current(**opts)
+  when "attach", "detach"
+    opts = { name: nil, path: Dir.pwd }
+    OptionParser.new do |o|
+      o.banner = "Usage: arc #{cmd} --name <name> [--path <dir>]"
+      o.on("--name=NAME", "Arc name") { |v| opts[:name] = v }
+      o.on("--path=DIR", "Checkout to #{cmd} (default: cwd)") { |v| opts[:path] = v }
+    end.parse!(ARGV)
+    require_name!(opts, cmd)
+    app.public_send(cmd, **opts)
+  when "status"
+    opts = { name: nil }
+    OptionParser.new do |o|
+      o.banner = "Usage: arc status --name <name>"
+      o.on("--name=NAME", "Arc name") { |v| opts[:name] = v }
+    end.parse!(ARGV)
+    require_name!(opts, cmd)
+    app.status(**opts)
+  when "list"
+    OptionParser.new { |o| o.banner = "Usage: arc list" }.parse!(ARGV)
+    app.list
+  when "complete"
+    opts = { name: nil, dry_run: false, keep: [], discard_loose: false, allow_unpushed: false }
+    OptionParser.new do |o|
+      o.banner = "Usage: arc complete --name <name> [--dry-run] [--keep <path>]... [--discard-loose] [--allow-unpushed]"
+      o.on("--name=NAME", "Arc name") { |v| opts[:name] = v }
+      o.on("--dry-run", "Show what would happen without modifying anything") { opts[:dry_run] = true }
+      o.on("--keep=PATH", "Archive this arc-relative path to #{Arc::ARCHIVE_DIR}/<date>-<name>/ (repeatable)") { |v| opts[:keep] << v }
+      o.on("--discard-loose", "Allow deleting loose files not archived with --keep") { opts[:discard_loose] = true }
+      o.on("--allow-unpushed", "Remove worktrees whose commits are on no remote (e.g. squash-merged)") { opts[:allow_unpushed] = true }
+    end.parse!(ARGV)
+    require_name!(opts, cmd)
+    app.complete(**opts)
+  when "destroy"
+    opts = { name: nil, dry_run: false }
+    OptionParser.new do |o|
+      o.banner = "Usage: arc destroy --name <name> [--dry-run]"
+      o.on("--name=NAME", "Arc name") { |v| opts[:name] = v }
+      o.on("--dry-run", "Show what would happen without modifying anything") { opts[:dry_run] = true }
+    end.parse!(ARGV)
+    require_name!(opts, cmd)
+    app.destroy(**opts)
+  else
+    raise Arc::UsageError, "Unknown command: #{cmd}. Run `arc --help` for usage."
+  end
+
+  exit 0
+rescue Arc::Error => e
+  warn "[ERROR] #{e.message}"
+  exit e.exit_code
+rescue OptionParser::ParseError => e
+  warn "[ERROR] #{e.message}"
+  exit 2
+rescue => e
+  warn "[ERROR] #{e.message}"
+  exit 1
+end

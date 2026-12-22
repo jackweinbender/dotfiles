@@ -87,7 +87,7 @@ You run from the main thread, where access to the shared memory store is clean.
   isn't re-proposed next time.
 - **Route by durability.** Durable, reusable knowledge → `memory/`. The chosen
   direction and its idea-specific rationale stay in the conversation — they flow
-  into `vet`, then `brief` distills them into the workspace.
+  into `vet`, then `brief` distills them into the arc.
 
 ## Handing off
 

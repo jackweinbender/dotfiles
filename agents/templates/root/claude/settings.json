@@ -2,7 +2,7 @@
   "permissions": {
     "allow": [
       "Bash(memory:*)",
-      "Bash(workspace:*)",
+      "Bash(arc:*)",
       "Bash(query:*)"
     ],
     "deny": [],

@@ -18,7 +18,7 @@ Notes carry two **facets** as nested tags: `topic/<name>` (a curated taxonomy �
 Recall is judgment: you pick the topics and the notes; the CLI only filters.
 
 1. **Pick topics** from the description's `Topics —` list that could bear on the task. Pick generously — a spare topic costs a few lines.
-2. **`memory list --topic a,b`** — prints the matching notes' `INDEX.md` lines (title, hook, facets). It also adds notes for the repo you're in (detected from the checkout, or every repo under `.worktrees/` at a workspace root) and `unfiled` notes. `--repo org/repo` overrides detection; `--no-repo` skips it.
+2. **`memory list --topic a,b`** — prints the matching notes' `INDEX.md` lines (title, hook, facets). It also adds notes for the repo you're in (detected from the checkout, or every repo under `.worktrees/` at an arc root) and `unfiled` notes. `--repo org/repo` overrides detection; `--no-repo` skips it.
 3. **Read** the note(s) whose line matches the task.
 4. **Fall back** when nothing fits, or the list says `none yet`: `rg <term> ~/Code/memory/knowledge/`, then read all of `INDEX.md`. Its lines end in `· topic/… repo/…`, so `rg 'repo/acme/widgets' INDEX.md` filters without the CLI.
 
@@ -46,7 +46,7 @@ This writes `~/Code/memory/knowledge/<slug>.md` with correct frontmatter and reg
 - **Topics:** at least one `topic/<name>` from `memory topics` (enforced once `TOPICS.md` exists). **Over-assign** — a missing topic makes the note unreachable by routing; a spare one costs a line. When none fits, use `topic/unfiled`; the `librarian` places it later. Never add a topic to `TOPICS.md` yourself — the taxonomy is the librarian's.
 - **Repo:** add `repo/<org>/<repo>` for each repo the note concerns.
 
-**Do not** record here: episodic "what I did" narratives (→ `WORKSPACE.md`, then `memory/log/`), always-applied behavioral rules (→ the relevant `AGENTS.md`), or general knowledge the model already has. The store is for *local, durable, hard-won* knowledge.
+**Do not** record here: episodic "what I did" narratives (→ `ARC.md`, then `memory/log/`), always-applied behavioral rules (→ the relevant `AGENTS.md`), or general knowledge the model already has. The store is for *local, durable, hard-won* knowledge.
 
 ## Glossary notes — the one exception to one-fact-per-note
 

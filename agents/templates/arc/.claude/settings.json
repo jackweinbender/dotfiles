@@ -2,7 +2,7 @@
   "permissions": {
     "allow": [
       "Bash(memory:*)",
-      "Bash(workspace:*)",
+      "Bash(arc:*)",
       "Read(~/Code/*)",
       "Read(*)",
       "Write(*)",
@@ -14,7 +14,7 @@
   "claudeMdExcludes": [
     "**/Code/CLAUDE.md",
     "**/Code/AGENTS.md",
-    "**/Code/workspaces/CLAUDE.md",
-    "**/Code/workspaces/AGENTS.md"
+    "**/Code/arcs/CLAUDE.md",
+    "**/Code/arcs/AGENTS.md"
   ]
 }

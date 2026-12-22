@@ -1,7 +1,7 @@
 ---
 name: brief
 description: >-
-  Distill the current main-thread conversation — a vetted idea and its decisions — into a self-contained BRIEF.md, cut a fresh workspace, drop the brief in it, and launch an agent there seeded to run `plan`. The bridge from conversation to workspace: it carries context and decisions (including TDD intent) across the session boundary so a zero-context planner can pick up cold. References artifacts (memory notes, repos, prior docs) by path — never duplicates them. Strictly a carrier, not a planner — it never investigates code or writes plans. The second step of the pipeline: vet → brief → plan → execute.
+  Distill the current main-thread conversation — a vetted idea and its decisions — into a self-contained BRIEF.md, start a fresh arc, drop the brief in it, and launch an agent there seeded to run `plan`. The bridge from conversation to arc: it carries context and decisions (including TDD intent) across the session boundary so a zero-context planner can pick up cold. References artifacts (memory notes, repos, prior docs) by path — never duplicates them. Strictly a carrier, not a planner — it never investigates code or writes plans. The second step of the pipeline: vet → brief → plan → execute.
 argument-hint: "what the next session should focus on"
 disable-model-invocation: true
 license: MIT
@@ -12,8 +12,8 @@ metadata:
 
 # brief
 
-You are the bridge from a main-thread conversation to a fresh workspace. You
-distill what was decided here into one self-contained document, cut a workspace,
+You are the bridge from a main-thread conversation to a fresh arc. You
+distill what was decided here into one self-contained document, start an arc,
 drop the document in it, and launch an agent there pointed at the next step
 (usually `plan`). You carry context across the session boundary — you do **not**
 investigate code or write plans yourself.
@@ -23,7 +23,7 @@ mapped in `~/Code/memory/knowledge/skill-pipeline.md`.
 
 `vet` is the convergent conversation that pins the decisions (in the main
 thread, with clean memory access). `brief` packages that resolved intent and
-hands it off. `plan` — running in the new workspace, with zero memory of this
+hands it off. `plan` — running in the new arc, with zero memory of this
 conversation — investigates the codebase and writes the executable plan set.
 `execute` builds it. The brief is the record that lets `plan` start cold.
 
@@ -31,28 +31,28 @@ conversation — investigates the codebase and writes the executable plan set.
 
 Invoke explicitly (e.g. `/brief`) once an idea is vetted and you're ready to move
 it out of the main thread into focused work. Typically right after a `vet`
-session, but any time you have a settled idea worth handing to a workspace.
+session, but any time you have a settled idea worth handing to an arc.
 
 Do **not** invoke to:
-- write the actual implementation plan — that's `plan`, in the workspace.
-- wrap up *finished* work — that's `workspace complete` (it archives a done
-  workspace to `memory/log/`). `brief` *opens* work; `complete` *closes* it.
+- write the actual implementation plan — that's `plan`, in the arc.
+- wrap up *finished* work — that's `arc complete` (it archives a done
+  arc to `memory/log/`). `brief` *opens* work; `complete` *closes* it.
 - record durable knowledge — that's `memory add` (do it during `vet`).
 
-This skill is explicitly invoked, never model-triggered: cutting a workspace and
+This skill is explicitly invoked, never model-triggered: starting an arc and
 launching a session is a deliberate act, not something to do spontaneously
 mid-conversation.
 
 ## Hard rules
 
-1. **You write exactly one document** — the new workspace's `BRIEF.md` (plus a
-   one-line pointer in its `WORKSPACE.md`). You create the workspace through the
-   `workspace` CLI. You never edit source, never write `plans/`, never set up
+1. **You write exactly one document** — the new arc's `BRIEF.md` (plus a
+   one-line pointer in its `ARC.md`). You create the arc through the
+   `arc` CLI. You never edit source, never write `plans/`, never set up
    worktrees (that's `plan`/`execute`'s job).
 2. **Reference, never duplicate.** Anything already captured elsewhere — memory
    notes, the target repo, PRDs, ADRs, prior plans, issues, commits, diffs — is
    pointed at by `[[wikilink]]`, absolute path, or URL. Restating it rots.
-3. **The brief is self-contained for a zero-context reader.** The workspace agent
+3. **The brief is self-contained for a zero-context reader.** The arc agent
    has not seen this conversation. "As we discussed" is a broken brief —
    everything load-bearing is inlined or referenced by path.
 4. **Never reproduce secret values.** Reference credential type and `file:line`
@@ -107,30 +107,30 @@ again if a decision reopened). Carry the TDD intent above into each plan.
 ```
 
 Keep it tight. The brief is a faithful record of *what was decided and why*, not
-a re-derivation of the codebase — that's `plan`'s job in the workspace.
+a re-derivation of the codebase — that's `plan`'s job in the arc.
 
-### Phase 2 — Cut (or reuse) the workspace
+### Phase 2 — Start (or reuse) the arc
 
-- **Auto-slug** a name from the argument / the idea (e.g. "fix the retry
-  backoff" → `fix-retry-backoff`). Show it to the user before creating.
-- If the session is **already inside a workspace** (`cwd` under
-  `~/Code/workspaces/<name>/`), reuse it — write the brief there, skip creation.
-- Otherwise create it. You'll create-and-open in one step in Phase 4.
+- If `arc current` names an arc, reuse it — write the brief there, skip
+  creation.
+- Otherwise **auto-slug** a name from the argument / the idea (e.g. "fix the
+  retry backoff" → `fix-retry-backoff`), show it to the user, and on their
+  go-ahead run `arc create --name <slug>`.
 
-### Phase 3 — Write the brief into the workspace
+### Phase 3 — Write the brief into the arc
 
-- Write `~/Code/workspaces/<name>/BRIEF.md`.
-- Add a one-line pointer to `WORKSPACE.md`'s `# Notes` section, e.g.
+- Write `~/Code/arcs/<name>/BRIEF.md`.
+- Add a one-line pointer to `ARC.md`'s `# Notes` section, e.g.
   `Seeded from a vet session (<date>); see BRIEF.md.` Leave `## Summary` as its
-  template stub — that's `workspace complete`'s to fill, and the CLI refuses to
-  complete if it's already populated.
+  template stub — it is filled during the `arc` skill's `complete` flow.
 
 ### Phase 4 — Launch the seeded session
 
-Create-and-open with a seed prompt so the fresh session starts on the brief:
+Open the arc with a seed prompt so the fresh session starts on the brief (the
+CLI prefixes the seed with a line naming the arc):
 
 ```bash
-workspace create --name <slug> --open --editor <editor> \
+arc open --name <slug> --editor <editor> \
   --prompt "Read ./BRIEF.md and follow it; invoke the plan skill to produce the plan set."
 ```
 
@@ -138,16 +138,14 @@ workspace create --name <slug> --open --editor <editor> \
 didn't say, ask — `paseo` lands the planner as a Paseo agent, `claude` or
 `opencode` lands it in a tmux window.
 
-(If reusing an existing workspace, use `workspace open --name <slug> --editor
-<editor> --prompt "…"` instead — note the seed only takes effect on a *fresh*
-session; if the tmux window or a live Paseo agent already exists, brief the user
-to read BRIEF.md manually.)
+The seed only takes effect on a *fresh* session; if the tmux window or a live
+Paseo agent already exists, tell the user to have it read BRIEF.md.
 
 Phrase the seed in **natural language** ("invoke the plan skill"), not a literal
 `/plan` — a seeded initial prompt isn't guaranteed to parse as a slash command,
 but the agent will invoke the `plan` skill from the instruction.
 
-Then tell the user the workspace is live and the planner is running.
+Then tell the user the arc is live and the planner is running.
 
 ## Why it's shaped this way
 
@@ -155,7 +153,7 @@ Then tell the user the workspace is live and the planner is running.
   the boundary clean: `vet` thinks, `brief` records and hands off, `plan`
   specifies, `execute` builds. If `brief` started investigating code it would
   duplicate `plan` and blur the seam.
-- **The brief is the entire interface to the workspace.** The planner runs with
+- **The brief is the entire interface to the arc.** The planner runs with
   zero memory of this conversation — possibly a different model in a different
   window. So the brief carries everything load-bearing, exactly like a plan
   carries everything for the executor. "As discussed" is a bug.
@@ -163,7 +161,7 @@ Then tell the user the workspace is live and the planner is running.
   the user in the loop during `vet`; the brief is how it reaches `plan`, which
   sets the `TDD: yes/no` seam the executor consumes.
 - **`brief` opens; `complete` closes.** They sit at opposite ends of a
-  workspace's life — `brief` seeds it from a conversation, `complete` distills
+  arc's life — `brief` seeds it from a conversation, `complete` distills
   the finished work to `memory/log/`. Don't conflate them.
 
 ## Tone

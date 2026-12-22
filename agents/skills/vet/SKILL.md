@@ -59,7 +59,7 @@ Use it on both sides of the conversation:
   commit in `memory/`. Let `memory add` own the frontmatter and `INDEX.md`.
 - **Route by durability.** Durable, reusable knowledge → `memory/`. Decisions
   specific to *this* piece of work stay in the conversation — `brief` distills
-  them into the workspace, and `workspace complete` later archives them to
+  them into the arc, and `arc complete` later archives them to
   `memory/log/`. Don't push idea-scoped rationale into the knowledge store.
 
 ## When to use it
@@ -70,5 +70,5 @@ decisions while they are still cheap to change.
 
 It composes naturally with the rest of the pipeline: vet a design first to pin
 down the decisions and record what's durable, then hand the resolved intent to
-`brief`, which distills it into a fresh workspace for `plan` to specify. The vet
+`brief`, which distills it into a fresh arc for `plan` to specify. The vet
 is the thinking; the brief is the record.

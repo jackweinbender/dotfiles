@@ -12,18 +12,18 @@ Three properties make a plan executable by a weaker model:
 
 ## Where plans live, and what is the source of truth
 
-Plans live in the workspace, one file per unit of work:
+Plans live in the arc, one file per unit of work:
 
 ```
-~/Code/workspaces/<name>/
-  WORKSPACE.md     # narrative + ## Plan set (execution order, dependency graph, rejected findings)
+~/Code/arcs/<name>/
+  ARC.md          # narrative + ## Plan set (execution order, dependency graph, rejected findings)
   plans/
     001-<slug>.md   # numbered in recommended execution order
     002-<slug>.md
   .worktrees/        # executor worktrees land here during execute
 ```
 
-**Each plan's `## Status` block is the single source of truth for that plan's live state** (`State`) and its prerequisites (`Depends on`). There is no central status table — `WORKSPACE.md`'s `## Plan set` is a *derived* human-readable view of order and dependencies; if it ever disagrees with the plan files, the plan files win. The executor updates **only its own plan's** `## Status` when done.
+**Each plan's `## Status` block is the single source of truth for that plan's live state** (`State`) and its prerequisites (`Depends on`). There is no central status table — `ARC.md`'s `## Plan set` is a *derived* human-readable view of order and dependencies; if it ever disagrees with the plan files, the plan files win. The executor updates **only its own plan's** `## Status` when done.
 
 File naming: `plans/NNN-short-slug.md`, numbered in recommended execution order.
 
@@ -128,7 +128,7 @@ executor's environment. Skip the section otherwise.)
 ## Git workflow
 
 (Filled from investigation — match the repo's observed conventions. The execute
-skill creates the worktree under the workspace's `.worktrees/`; these are the
+skill creates the worktree under the arc's `.worktrees/`; these are the
 conventions the executor commits under.)
 
 - Branch: `advisor/NNN-<slug>` (or the repo's branch-naming convention if one is evident). Slashes are fine — `execute` flattens `/`→`-` in the worktree directory name while keeping the real branch name.

@@ -3,7 +3,7 @@
   "permission": {
     "bash": {
       "memory *": "allow",
-      "workspace *": "allow"
+      "arc *": "allow"
     },
     "external_directory": {
       "~/.dotfiles/agents/**": "allow",

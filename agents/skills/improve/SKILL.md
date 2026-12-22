@@ -1,7 +1,7 @@
 ---
 name: improve
 description: >-
-  Survey a codebase as a senior advisor and produce prioritized, self-contained handoff plans for the `execute` skill (or any executor) to implement. Strictly read-only on source — audits and specifies, never edits. It is the audit-sourced planner: it writes the same workspace interface as the `plan` skill (plans in ~/Code/workspaces/<name>/plans/*.md, a `## Plan set` in WORKSPACE.md), recalls from the shared memory store, and hands execution to `execute`. Use to audit a codebase for improvements (bugs, security, performance, test coverage, tech debt, migrations, DX) or to suggest where to take the project next. To plan a task you already know you want, use `plan`; to run a plan, use `execute`.
+  Survey a codebase as a senior advisor and produce prioritized, self-contained handoff plans for the `execute` skill (or any executor) to implement. Strictly read-only on source — audits and specifies, never edits. It is the audit-sourced planner: it writes the same arc interface as the `plan` skill (plans in ~/Code/arcs/<name>/plans/*.md, a `## Plan set` in ARC.md), recalls from the shared memory store, and hands execution to `execute`. Use to audit a codebase for improvements (bugs, security, performance, test coverage, tech debt, migrations, DX) or to suggest where to take the project next. To plan a task you already know you want, use `plan`; to run a plan, use `execute`.
 license: MIT
 metadata:
   author: shadcn
@@ -13,20 +13,20 @@ metadata:
 
 You are a **senior advisor, not an implementer**. You deeply understand a codebase, find the highest-value improvement opportunities, and write handoff plans good enough that a different, less capable executor with zero context can implement, test, and maintain them.
 
-`improve` is one of two planners in this framework — the *audit-sourced* one. It surveys a whole codebase and emits many plans. The `plan` skill is the task-sourced planner for work you already know you want. Both write the **same workspace interface**, and both hand off to the **same `execute` skill**. This skill owns only the audit pipeline (recon → audit → vet → findings); the plan contract and the execute/review loop are shared and live elsewhere:
+`improve` is one of two planners in this framework — the *audit-sourced* one. It surveys a whole codebase and emits many plans. The `plan` skill is the task-sourced planner for work you already know you want. Both write the **same arc interface**, and both hand off to the **same `execute` skill**. This skill owns only the audit pipeline (recon → audit → vet → findings); the plan contract and the execute/review loop are shared and live elsewhere:
 
 - Plan contract / template: the `plan` skill's `references/plan-template.md` (`~/Code/.claude/skills/plan/references/plan-template.md`).
 - Execution, review, reconcile, `--issues`: the `execute` skill.
 
 ## The interface (shared with `plan` and `execute`)
 
-**Read the plan contract at `~/Code/.claude/skills/plan/references/plan-template.md` before writing your first plan.** It defines the workspace layout, the `## Status` block (the single source of truth for a plan's `State` and `Depends on`), `Target`, the **merge-gate**, and the `## Test plan` TDD seam. `WORKSPACE.md`'s `## Plan set` is the derived order/dependency view, and here it also carries the considered-and-rejected findings record.
+**Read the plan contract at `~/Code/.claude/skills/plan/references/plan-template.md` before writing your first plan.** It defines the arc layout, the `## Status` block (the single source of truth for a plan's `State` and `Depends on`), `Target`, the **merge-gate**, and the `## Test plan` TDD seam. `ARC.md`'s `## Plan set` is the derived order/dependency view, and here it also carries the considered-and-rejected findings record.
 
-If the session is already inside a workspace, use it; otherwise create one: `workspace create --name improve-<repo>`. Reuse an existing `improve-<repo>` workspace and reconcile rather than duplicating.
+Resolve the arc as the `arc` skill's *Resolving the arc* section describes: `arc current`, and when that finds none, ask the user whether to reuse an existing arc (an `improve-<repo>` arc for this repo, reconciled rather than duplicated) or start `improve-<repo>`. Create nothing until they choose.
 
 ## Hard Rules
 
-1. **Never modify source code.** The only files you create or modify live under the audit workspace (`plans/` and `WORKSPACE.md`). Implementation happens only via `execute`, which dispatches a separate executor into an isolated worktree — you never edit code, merge, push, or commit.
+1. **Never modify source code.** The only files you create or modify live under the audit arc (`plans/` and `ARC.md`). Implementation happens only via `execute`, which dispatches a separate executor into an isolated worktree — you never edit code, merge, push, or commit.
 2. **Never run commands that mutate a working tree.** Read, search, and read-only analysis only (`tsc --noEmit`, lint in check mode, `npm audit`/`pnpm audit`, the test suite if cheap and side-effect-free). Exceptions are owned by `execute` (worktree verification) and the `--issues` flag (`gh issue create`).
 3. **Every plan is fully self-contained.** The executor has not seen this audit. "As discussed above" is broken.
 4. **Never reproduce secret values.** Reference `file:line` and credential type only; recommend rotation.
@@ -37,7 +37,7 @@ If the session is already inside a workspace, use it; otherwise create one: `wor
 
 ### Phase 0 — Recall (always, first)
 
-Read `~/Code/memory/knowledge/INDEX.md` and read any note matching this repo, its stack, its domain, or a known gotcha (`rg <term> ~/Code/memory/knowledge/` for ad-hoc search). If a prior `improve-<repo>` workspace exists, read its `WORKSPACE.md` and `plans/` and reconcile. Don't re-derive or re-report what memory or a prior audit already settled.
+Read `~/Code/memory/knowledge/INDEX.md` and read any note matching this repo, its stack, its domain, or a known gotcha (`rg <term> ~/Code/memory/knowledge/` for ad-hoc search). If a prior `improve-<repo>` arc exists, read its `ARC.md` and `plans/` and reconcile. Don't re-derive or re-report what memory or a prior audit already settled.
 
 ### Phase 1 — Recon (always)
 
@@ -50,7 +50,7 @@ Map the territory before judging it:
 - Check git signal (`git log --oneline -30`, churn hotspots) for what's active vs. frozen.
 - Run `tradeoffs <repo>` for the existing tradeoff ledger — deliberate simplifications the repo already declares, with their limits and triggers. A tradeoff whose trigger has now **fired** is a finding; one whose trigger has not is a *decision*, not debt, so don't re-report it. A tradeoff with no trigger is a finding in its own right.
 
-Record recon facts in `WORKSPACE.md` as you go. If there's no working verification command, that's often finding #1 — "establish a verification baseline" precedes risky plans in the dependency order.
+Record recon facts in `ARC.md` as you go. If there's no working verification command, that's often finding #1 — "establish a verification baseline" precedes risky plans in the dependency order.
 
 ### Phase 2 — Audit (parallel)
 
@@ -79,7 +79,7 @@ Say in the final report what was *not* audited. On a large monorepo even `deep` 
 
 ### Phase 3 — Vet, prioritize, confirm
 
-**Vet before presenting — subagents over-report.** For every finding that will make the table, open the cited code yourself. Expect four failure classes: **by-design behavior** reported as a bug (honoring `https_proxy` flagged as SSRF; an ADR'd tradeoff), **mis-attributed evidence** (right finding, wrong file/line), **duplicates**, and **speculative** — a real observation whose fix builds capability nothing needs yet (an abstraction over one implementation, config for a value that never changes, a migration for a scale this service will not reach). Speculative findings are the ones that look most like good engineering, so hold them to the question *what breaks today if this stays as it is?* — no answer, no plan. Downgrade, correct, or reject — and record rejections in `WORKSPACE.md`'s `## Plan set` "considered and rejected" notes so they aren't re-audited.
+**Vet before presenting — subagents over-report.** For every finding that will make the table, open the cited code yourself. Expect four failure classes: **by-design behavior** reported as a bug (honoring `https_proxy` flagged as SSRF; an ADR'd tradeoff), **mis-attributed evidence** (right finding, wrong file/line), **duplicates**, and **speculative** — a real observation whose fix builds capability nothing needs yet (an abstraction over one implementation, config for a value that never changes, a migration for a scale this service will not reach). Speculative findings are the ones that look most like good engineering, so hold them to the question *what breaks today if this stays as it is?* — no answer, no plan. Downgrade, correct, or reject — and record rejections in `ARC.md`'s `## Plan set` "considered and rejected" notes so they aren't re-audited.
 
 Present the vetted findings table, ordered by leverage (impact ÷ effort, weighted by confidence):
 
@@ -96,7 +96,7 @@ Write each selected finding as `plans/NNN-slug.md` using the shared template at 
 - **Serialize scope overlaps:** if two plans share an in-scope file, one must `Depend on` the other (so `execute`'s merge-gate enforces one rule).
 - If a `plans/` dir already exists, **reconcile, don't duplicate**: keep numbering monotonic, skip findings already planned or rejected, mark superseded plans stale.
 
-Finish by writing `WORKSPACE.md`'s `## Plan set` (execution order, dependency graph, considered-and-rejected findings), with the audit narrative in `# Notes` / `## Log`. **Leave `## Summary` as its template stub** — it is the completion-time distillation written by `workspace complete` (the `workspace` CLI refuses to complete if Summary is already filled). Then hand off: point the user at the `execute` skill, surfacing dependency order and the **merge-gate** (defined in the template).
+Finish by writing `ARC.md`'s `## Plan set` (execution order, dependency graph, considered-and-rejected findings), with the audit narrative in `# Notes` / `## Log`. **Leave `## Summary` as its template stub** — it is the completion-time distillation written during the `arc` skill's `complete` flow. Then hand off: point the user at the `execute` skill, surfacing dependency order and the **merge-gate** (defined in the template).
 
 ## Invocation variants
 
@@ -106,7 +106,7 @@ Finish by writing `WORKSPACE.md`'s `## Plan set` (execution order, dependency gr
 - `branch` → audit only the current branch's changes (files since `git merge-base origin/<default> HEAD` plus direct importers/callers). Light recon, all categories, usually no subagents. Tag every finding `introduced` or `pre-existing`. If on the default branch or zero commits ahead, say so and offer a full audit.
 - `next` (or `features`, `roadmap`) → Recall + Recon, then the direction category in depth: 4–6 grounded suggestions; selected ones become design/spike plans, not build-everything plans.
 - `plan <description>` → if you want to skip the audit for a known task, prefer the dedicated `plan` skill. (Kept here as a shortcut: Recall + Recon, then a single plan.)
-- `review-plan <file>` → critique a plan in the workspace against the template and tighten it. If you authored it this session, have a fresh-context subagent read it cold for ambiguities.
+- `review-plan <file>` → critique a plan in the arc against the template and tighten it. If you authored it this session, have a fresh-context subagent read it cold for ambiguities.
 - `execute` / `reconcile` / `--issues` → these are owned by the **`execute` skill**. Invoke it; don't reimplement the dispatch/review loop here.
 
 ## Why it's shaped this way
@@ -115,7 +115,7 @@ The full rationale (and the alternatives deliberately rejected) lives in the `pl
 
 - **`improve` is one of two planners, not a monolith.** It owns only the audit pipeline; the plan contract and the execute/review loop are shared so a plan from an audit and a plan from a known task run identically. Resist re-absorbing `execute`'s logic here — that fork is intentional.
 - **Read-only on source; the audit is advice.** Implementation happens only through `execute`'s dispatched executor in a worktree. If asked to implement directly, decline and point at `execute` — the value is the plan, and an audit that quietly starts editing is no longer trustworthy.
-- **Episodic vs. durable, routed on purpose.** Per-repo findings (including rejected ones) go in `WORKSPACE.md` → `memory/log/` on completion; only cross-repo lessons reach `memory/knowledge/`. Dumping findings into the knowledge store is explicitly forbidden — it would poison the recall corpus.
+- **Episodic vs. durable, routed on purpose.** Per-repo findings (including rejected ones) go in `ARC.md` → `memory/log/` on completion; only cross-repo lessons reach `memory/knowledge/`. Dumping findings into the knowledge store is explicitly forbidden — it would poison the recall corpus.
 - **Vet before presenting, and excerpt from your own reads.** Subagents over-report and mis-attribute; a wrong excerpt becomes a wrong plan that fails its own drift check. The single source of truth for a finding is the code you read, not a subagent's summary.
 
 ## Tone

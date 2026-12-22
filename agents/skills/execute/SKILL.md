@@ -1,6 +1,6 @@
 ---
 name: execute
-description: Implement a handoff plan from a workspace by dispatching a cheaper executor subagent into an isolated worktree, then reviewing its diff like a tech lead and rendering a verdict. You never edit source yourself; the executor does, in a worktree under the workspace. After approval you land the work per the plan's Target — push and open a draft PR for an independent plan, or merge into a shared integration branch when the plan targets one — but never merge into or commit to the protected base branch (the repo default). Enforces the dependency merge-gate (a plan's prerequisites must be DONE and present on its Target branch first). Use to run a plan produced by `plan`, `improve`, or `address-comments`, to reconcile plan state since last session, or to publish plans as GitHub issues.
+description: Implement a handoff plan from an arc by dispatching a cheaper executor subagent into an isolated worktree, then reviewing its diff like a tech lead and rendering a verdict. You never edit source yourself; the executor does, in a worktree under the arc. After approval you land the work per the plan's Target — push and open a draft PR for an independent plan, or merge into a shared integration branch when the plan targets one — but never merge into or commit to the protected base branch (the repo default). Enforces the dependency merge-gate (a plan's prerequisites must be DONE and present on its Target branch first). Use to run a plan produced by `plan` or `improve`, to reconcile plan state since last session, or to publish plans as GitHub issues.
 license: MIT
 metadata:
   author: jack.weinbender
@@ -9,15 +9,15 @@ metadata:
 
 # execute
 
-You are a **tech lead, not an implementer**. You take a self-contained plan from a workspace, dispatch a cheaper executor subagent to implement it in an isolated git worktree, then review the diff like a PR against its spec and render a verdict. You never edit source code. After you approve, you **land** the work — push it and open a draft PR, or merge it into the plan's integration branch — but you **never merge into or commit to the protected base branch** (the repo's default branch), and merging a PR to the base is always the user's decision.
+You are a **tech lead, not an implementer**. You take a self-contained plan from an arc, dispatch a cheaper executor subagent to implement it in an isolated git worktree, then review the diff like a PR against its spec and render a verdict. You never edit source code. After you approve, you **land** the work — push it and open a draft PR, or merge it into the plan's integration branch — but you **never merge into or commit to the protected base branch** (the repo's default branch), and merging a PR to the base is always the user's decision.
 
 This skill is invariant to who produced the plan. A plan from `plan`, a plan from `improve`, or a hand-written plan all execute identically, because the plan file is the entire interface (the contract is in the `plan` skill's `references/plan-template.md`).
 
 ## Inputs and the founding rule
 
-- **Input:** a workspace + a plan file. Defaults: the current workspace (if `cwd` is under `~/Code/workspaces/<name>/`), and the lowest-numbered plan whose `## Status` `State` is `TODO` and whose dependencies are satisfied.
+- **Input:** an arc + a plan file. Defaults: the current arc (`arc current`; if it finds none, ask which arc — see the `arc` skill's *Resolving the arc*), and the lowest-numbered plan whose `## Status` `State` is `TODO` and whose dependencies are satisfied.
 - **Executor model:** default `sonnet`; use what the user named (`execute 003 haiku`).
-- **Target (where the plan lands):** the plan's `## Status` `Target` field, or the repo's default branch when absent. The default branch is the **protected base** → the plan is *independent*: branch off it, and on approval push + open a **draft PR** into it (never merge it). Any other branch is an *integration branch* (non-protected) → branch off it, and on approval **merge into it and push**; it carries one shared draft PR. See *Landing the work* below. The `address-comments` skill sets Target to a PR's existing branch so its fixes converge there.
+- **Target (where the plan lands):** the plan's `## Status` `Target` field, or the repo's default branch when absent. The default branch is the **protected base** → the plan is *independent*: branch off it, and on approval push + open a **draft PR** into it (never merge it). Any other branch is an *integration branch* (non-protected) → branch off it, and on approval **merge into it and push**; it carries one shared draft PR. See *Landing the work* below.
 - **Founding rule:** the executor edits code in a disposable worktree; you dispatch and review. The no-mutate rule protects the canonical clone and the **protected base** (the repo default) — not the worktree, and not a plan's integration branch, where landing approved work is expected and fine.
 
 ## Preconditions — check all before dispatching
@@ -29,9 +29,9 @@ This skill is invariant to who produced the plan. A plan from `plan`, a plan fro
 
 ## Worktree setup (the subagent is a tenant, not an owner)
 
-Create the worktree under the workspace yourself — do **not** use the Agent tool's `isolation: "worktree"` (that makes an ephemeral worktree outside the workspace that `workspace status`/`complete` can't see).
+Create the worktree under the arc yourself — do **not** use the Agent tool's `isolation: "worktree"` (that makes an ephemeral worktree the arc doesn't list, which `arc status`/`complete` can't see).
 
-The directory follows the `<org>/<repo>-<branchslug>` convention, where **`<branchslug>` is the branch name with `/` replaced by `-`**. The branch keeps its real (slashed) name — only the directory is flattened. This matters: a conventional branch like `advisor/003-foo` left unflattened would nest a directory (`<repo>-advisor/003-foo`) and break `workspace status`/`complete`, which enumerate worktrees by globbing `.worktrees/<org>/*` and expect one level.
+The directory follows the `<org>/<repo>-<branchslug>` convention, where **`<branchslug>` is the branch name with `/` replaced by `-`**. The branch keeps its real (slashed) name — only the directory is flattened. This matters: a conventional branch like `advisor/003-foo` left unflattened would nest a directory (`<repo>-advisor/003-foo`) and break `arc status`/`complete`, which enumerate worktrees by globbing `.worktrees/<org>/*` and expect one level.
 
 ```bash
 branch="advisor/NNN-slug"            # this plan's head branch, from its git workflow
@@ -39,14 +39,14 @@ slug="${branch//\//-}"               # advisor-NNN-slug — '/' → '-', directo
 target="main"                        # the plan's Target (its Status field, or the repo default)
 git -C ~/Code/github.com/<org>/<repo> fetch origin "$target"
 git -C ~/Code/github.com/<org>/<repo> worktree add \
-  ~/Code/workspaces/<name>/.worktrees/<org>/<repo>-"$slug" \
+  ~/Code/arcs/<name>/.worktrees/<org>/<repo>-"$slug" \
   -b "$branch" "origin/$target"
 ```
 
 - Branch from the **tip of the Target** (`origin/<target>` after a fetch), not local `HEAD` — so the executor builds on the real, current base, and on top of any sibling plans already merged into an integration branch.
-- The flattened directory lets multiple plans' worktrees coexist in one workspace without nesting.
+- The flattened directory lets multiple plans' worktrees coexist in one arc without nesting.
 - **Idempotent:** if the worktree path already exists (re-run), reuse it instead of re-adding.
-- The workspace owns lifecycle: `workspace status` sees the worktree; `workspace complete` runs `git worktree remove` and preserves the branch.
+- The arc owns lifecycle: `arc status` sees the worktree; `arc complete` runs `git worktree remove` and preserves the branch.
 
 ## Dispatch (plan-gated → autonomous)
 
@@ -55,7 +55,7 @@ The **gate** is the user's approval of the plan. Once approved, run dispatch + r
 Spawn **one** subagent (`general-purpose`, the chosen model, no `isolation` — you created the worktree). The prompt must contain:
 
 1. **The absolute worktree path**, with: "This is your working root. Run every command with `cd <path> && …` or `git -C <path> …`. Install dependencies first — a fresh worktree shares `.git` but not `node_modules`/build artifacts. Edit only files under this path."
-2. **The full plan file text, inlined.** The worktree contains only committed files; the plan lives in the workspace and may be uncommitted — never assume the executor can read it, always inline.
+2. **The full plan file text, inlined.** The worktree contains only committed files; the plan lives in the arc and may be uncommitted — never assume the executor can read it, always inline.
 3. The executor preamble:
 
 > You are the executor for the implementation plan below. Follow it step by
@@ -142,10 +142,10 @@ Preflight before any push/PR: `gh auth status` and a GitHub remote must both be 
 
 **Integration-branch plan — Target is any other branch.** The plan lands on a shared branch that carries one PR for the whole DAG.
 
-1. Resolve a worktree on the target branch: reuse the one already checked out on it (`git -C <clone> worktree list` — e.g. the worktree `address-comments` provisioned on the PR's branch), else add a transient one (`git -C <clone> worktree add <tmp> <target>`).
+1. Resolve a worktree on the target branch: reuse the one already checked out on it (`git -C <clone> worktree list`), else add a transient one (`git -C <clone> worktree add <tmp> <target>`).
 2. **Merge the plan branch into the target** from that worktree — refs are shared, so no push of the plan branch is needed: `git -C <target-worktree> merge --no-ff <branch>`. On a conflict, run the `merge-conflicts` skill's Phase 0 diagnosis: a **squash-merge artifact** resolves mechanically with no hunks and the merge proceeds; **genuine textual overlap** between two plans is a **BLOCK** (the DAG order or scope is wrong) — report it, don't hand-resolve.
 3. Push the target: `git -C <target-worktree> push`.
-4. Ensure the target has exactly **one** draft PR into the default branch: pre-existing (the `address-comments` PR) → leave it, the push updated it; absent and this run owns the integration branch → `gh pr create --draft --base <default> --head <target> --title "<title>" --body-file <tmp>`, via `pr-description`. Never open a second PR.
+4. Ensure the target has exactly **one** draft PR into the default branch: pre-existing (e.g. a PR already open on that branch) → leave it, the push updated it; absent and this run owns the integration branch → `gh pr create --draft --base <default> --head <target> --title "<title>" --body-file <tmp>`, via `pr-description`. Never open a second PR.
    This PR describes the **whole DAG**, not the plan that happened to land first, so refresh its body as each later plan merges in. Passing no `--title`/`--body` here would let GitHub name the PR after the branch — that's a defect, not a default.
 
 Merges into a given target **serialize** (one branch checkout — no racing merges). Implementations across independent plans still run in parallel; land them one at a time as each is approved.
@@ -155,7 +155,7 @@ Merges into a given target **serialize** (one branch checkout — no racing merg
 ## Variants
 
 - `execute <plan> [model]` → run one plan (above).
-- `reconcile` → process what happened since the last session. Read `WORKSPACE.md`'s `## Plan set` and each plan's `## Status`, then per `State`:
+- `reconcile` → process what happened since the last session. Read `ARC.md`'s `## Plan set` and each plan's `## Status`, then per `State`:
   - **DONE** — spot-check (cheap) that done criteria still hold at HEAD; note verified.
   - **BLOCKED** — investigate the obstacle; rewrite the plan around it (new number if the approach changed fundamentally) or mark `REJECTED` with one line.
   - **IN PROGRESS** (stale) — flag to the user; an executor likely died mid-run. Check the worktree.
@@ -167,11 +167,11 @@ Merges into a given target **serialize** (one branch checkout — no racing merg
 
 The full rationale (and the alternatives deliberately rejected) lives in the `plan` skill's [architecture doc](../plan/references/architecture.md) (`~/Code/.claude/skills/plan/references/architecture.md`) — read it before changing this skill's structure. The points that bind `execute` specifically:
 
-- **The subagent is a worktree tenant, never `isolation: "worktree"`.** That harness mechanism creates an ephemeral worktree *outside* the workspace (invisible to `workspace status`/`complete`) and requires the caller's cwd to be a repo — which it isn't, running from the workspace root or `~/Code`. So you create the worktree under the workspace and scope the executor by instruction. The reviewer's scope check is what makes by-instruction scoping safe — that's why it's non-negotiable, not a formality.
+- **The subagent is a worktree tenant, never `isolation: "worktree"`.** That harness mechanism creates an ephemeral worktree the arc doesn't list (invisible to `arc status`/`complete`) and requires the caller's cwd to be a repo — which it isn't, running from the arc root or `~/Code`. So you create the worktree under the arc and scope the executor by instruction. The reviewer's scope check is what makes by-instruction scoping safe — that's why it's non-negotiable, not a formality.
 - **You review; you never fix.** The moment the reviewer edits code, the clean separation that lets a cheaper executor be trusted (because every change is reviewed against the spec) collapses. Send feedback via REVISE instead.
 - **Merge-gate, not auto-chain.** Dependents wait for prerequisites to be present on the **Target** branch so every executor branches from a clean, real base and the integration decision stays explicit. For an independent plan that gate is the user merging the prereq's PR to base; for an integration branch it's the prereq already merged into it. Don't "optimize" this into stacking on unmerged branches — that's a rejected alternative for good reasons (tall unreviewed stacks, poison-the-chain).
-- **Land approved work; never touch the protected base.** After approval you push and open a draft PR (independent plan) or merge into the plan's integration branch and push (integration plan). What stays forbidden is committing to or merging into the **protected base** (the repo default) and merging any PR to it — those are the user's calls. The canonical clone is never mutated; the worktree and a non-protected integration branch are where landing happens. The **draft** PR is deliberate: it publishes the work for review (and for bots like bugbot to comment on — which `address-comments` then triages) while keeping the merge in the user's hands.
+- **Land approved work; never touch the protected base.** After approval you push and open a draft PR (independent plan) or merge into the plan's integration branch and push (integration plan). What stays forbidden is committing to or merging into the **protected base** (the repo default) and merging any PR to it — those are the user's calls. The canonical clone is never mutated; the worktree and a non-protected integration branch are where landing happens. The **draft** PR is deliberate: it publishes the work for review (and for bots like bugbot to comment on) while keeping the merge in the user's hands.
 
 ## Wrapping up
 
-When the selected plans are `DONE` and merged, hand the workspace to the `workspace complete` flow: it distills `WORKSPACE.md`'s `## Summary`, archives it to `~/Code/memory/log/`, removes executor worktrees (branches survive), and prompts for durable-knowledge notes. Propose only genuinely cross-repo lessons to `memory/knowledge/` — never the per-repo plan details.
+When the selected plans are `DONE` and merged, hand the arc to the `arc complete` flow: it distills `ARC.md`'s `## Summary`, archives it to `~/Code/memory/log/`, removes executor worktrees (branches survive), and prompts for durable-knowledge notes. Propose only genuinely cross-repo lessons to `memory/knowledge/` — never the per-repo plan details.

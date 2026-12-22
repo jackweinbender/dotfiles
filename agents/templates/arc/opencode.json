@@ -3,7 +3,7 @@
   "permission": {
     "bash": {
       "memory *": "allow",
-      "workspace *": "allow"
+      "arc *": "allow"
     },
     "read": "allow",
     "edit": "allow",

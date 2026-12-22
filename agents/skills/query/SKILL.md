@@ -52,6 +52,6 @@ Run `query --help` (or `query` with no args) to see this list from the CLI itsel
 
 ## Adding a new prefix
 
-Edit `ALLOWLIST` in `skills/bin/query` (Ruby, stdlib only, same convention as `memory`/`workspace`) and add the tool+subcommand pair, e.g. `%w[gcloud sql instances describe]`. Keep entries scoped to genuinely read-only subcommands — this list is the entire security boundary, since `query` execs whatever matches with no further inspection of flags or arguments.
+Edit `ALLOWLIST` in `skills/bin/query` (Ruby, stdlib only, same convention as `memory`/`arc`) and add the tool+subcommand pair, e.g. `%w[gcloud sql instances describe]`. Keep entries scoped to genuinely read-only subcommands — this list is the entire security boundary, since `query` execs whatever matches with no further inspection of flags or arguments.
 
 Don't add compound/convenience workflows here — this wrapper is a primitive (validate, then exec one command). Multi-step read workflows belong in a `recipes/` script or in the calling agent's own orchestration.

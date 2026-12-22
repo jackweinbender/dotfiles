@@ -215,12 +215,27 @@ module Memory
 
     def origin(dir) = parse_url(git(dir, "remote", "get-url", "origin"))
 
-    # Inside a checkout: its origin. At a workspace root: every repo under
-    # .worktrees/<org>/<repo>-<branch>/. Anywhere else: none.
+    # Inside a checkout: its origin. At an arc root: every repo listed in
+    # ARC.md's frontmatter or under .worktrees/<org>/<repo>-<branch>/.
+    # Anywhere else: none.
     def detect(dir = Dir.pwd)
       return [origin(dir)].compact if git(dir, "rev-parse", "--show-toplevel")
-      Dir.glob(File.join(dir, ".worktrees", "*", "*")).select { |d| File.directory?(d) }
-        .filter_map { |d| origin(d) }.uniq.sort
+      inner = Dir.glob(File.join(dir, ".worktrees", "*", "*")).select { |d| File.directory?(d) }
+        .filter_map { |d| origin(d) }
+      (inner + listed_repos(dir)).uniq.sort
+    end
+
+    def listed_repos(dir)
+      text = File.read(File.join(dir, "ARC.md"))
+      m = text.match(/\A---\s*\n(.*?)\n?^---\s*$/m)
+      data = m && YAML.safe_load(m[1], permitted_classes: [Date, Time])
+      Array(data.is_a?(Hash) ? data["worktrees"] : nil).filter_map do |w|
+        next unless w.is_a?(Hash)
+        repo = w["repo"].to_s
+        repo.match?(REPO_RE) ? repo : (w["path"] && origin(File.expand_path(w["path"])))
+      end
+    rescue SystemCallError, Psych::Exception
+      []
     end
   end
 

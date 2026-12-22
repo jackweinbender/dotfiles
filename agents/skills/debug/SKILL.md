@@ -267,5 +267,5 @@ memory add --slug … --type … --tags … --title … --summary …
 ```
 
 Then fill in the body and commit in `memory/`. Route by durability: transferable findings
-go to `memory/knowledge/`; the narrative of *this* incident stays in the workspace and is
-archived to `memory/log/` by `workspace complete`.
+go to `memory/knowledge/`; the narrative of *this* incident stays in the arc and is
+archived to `memory/log/` by `arc complete`.
